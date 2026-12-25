@@ -1,0 +1,94 @@
+# name: test/sql/dggal.test
+# description: Test core DGGAL scalar and table functions
+# group: [sql]
+
+require dggal_store
+
+# 1. DGGRS Metadata & Level Calculations
+query IIII
+SELECT
+    dggal_get_refinement_ratio('ISEA3H'),
+    dggal_get_max_dggrs_zone_level('ISEA3H'),
+    dggal_get_64k_depth('ISEA3H'),
+    dggal_count_zones('ISEA3H', 0);
+----
+3	33	10	12
+
+query I
+SELECT dggal_get_level_from_meters_per_sub_zone('ISEA3H', 7.76, 10);
+----
+15
+
+# 2. Zone Resolution & Round-Trip IDs
+query II
+SELECT
+    dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'),
+    dggal_get_zone_text_id('ISEA3H', 36028797018963968::UBIGINT);
+----
+36028797018963968	A4-0-A
+
+query I
+SELECT dggal_get_zone_text_id('ISEA3H', dggal_get_zone_from_wgs84_point('ISEA3H', 0, 34.0, -70.0));
+----
+A2-0-A
+
+# 3. Zone Properties
+query IIII
+SELECT
+    dggal_get_zone_level('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A')),
+    dggal_count_zone_edges('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A')),
+    dggal_is_zone_centroid_child('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A')),
+    dggal_count_sub_zones('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), 10);
+----
+0	5	1	49411
+
+query I
+SELECT round(dggal_get_zone_area('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A')), 1);
+----
+42505468477007.4
+
+# 4. Hierarchy, Lists & Compaction
+query II
+SELECT
+    len(dggal_list_zones('ISEA3H', 0)),
+    len(dggal_get_zone_neighbors('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A')));
+----
+12	5
+
+query II
+SELECT
+    dggal_get_zone_text_id('ISEA3H', dggal_get_sub_zone_at_index('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), 3, 8)),
+    dggal_get_sub_zone_index('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), dggal_get_zone_from_text_id('ISEA3H', 'B2-5-C'));
+----
+B2-5-C	8
+
+query I
+SELECT len(dggal_compact_zones('ISEA3H', dggal_get_zone_children('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'))));
+----
+6
+
+# 5. Spatial Relationships
+query IIIII
+SELECT
+    dggal_does_zone_contain('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), dggal_get_zone_from_text_id('ISEA3H', 'D4-20-D')),
+    dggal_is_zone_contained_in('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'D4-20-D'), dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A')),
+    dggal_zone_has_sub_zone('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), dggal_get_zone_from_text_id('ISEA3H', 'D4-20-D')),
+    dggal_are_zones_neighbors('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), dggal_get_zone_from_text_id('ISEA3H', 'D4-20-D')),
+    dggal_do_zones_overlap('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), dggal_get_zone_from_text_id('ISEA3H', 'D4-20-D'));
+----
+1	1	1	0	1
+
+# 6. Geometry, Centroids & WKT
+query II
+SELECT
+    len(dggal_get_zone_wgs84_vertices('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'))),
+    starts_with(dggal_get_zone_wgs84_wkt('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), 0), 'POLYGON');
+----
+5	1
+
+# 7. Table Function: dggal_patch_template
+query I
+SELECT count(*)
+FROM dggal_patch_template('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), 3);
+----
+31

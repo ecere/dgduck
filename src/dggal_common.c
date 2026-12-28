@@ -68,6 +68,21 @@ void dggal_reg_fn(duckdb_connection con, const char *name, duckdb_logical_type *
 	duckdb_destroy_scalar_function(&fn);
 }
 
+void dggal_reg_fns(duckdb_connection con, const char *name, duckdb_logical_type **overloads, duckdb_logical_type ret, duckdb_scalar_function_t cb) {
+	duckdb_scalar_function_set set = duckdb_create_scalar_function_set(name);
+	for (idx_t k = 0; overloads[k]; k++) {
+		duckdb_scalar_function fn = duckdb_create_scalar_function();
+		duckdb_scalar_function_set_name(fn, name);
+		for (idx_t i = 0; overloads[k][i]; i++) duckdb_scalar_function_add_parameter(fn, overloads[k][i]);
+		duckdb_scalar_function_set_return_type(fn, ret);
+		duckdb_scalar_function_set_function(fn, cb);
+		duckdb_add_scalar_function_to_set(set, fn);
+		duckdb_destroy_scalar_function(&fn);
+	}
+	duckdb_register_scalar_function_set(con, set);
+	duckdb_destroy_scalar_function_set(&set);
+}
+
 bool dggal_common_init(duckdb_connection connection) {
 	if (!g_app) {
       // eC_setPoolingDisabled(true);

@@ -1943,9 +1943,15 @@ static void bind_import_std_params(
    idx_t idx = 0;
    double dummy = 0.0;
    if (duckdb_bind_parameter_index(stmt, &idx, "rz") == DuckDBSuccess)
-      duckdb_bind_uint64(stmt, idx, (uint64_t)rz);
+   {
+      if (is_probe) duckdb_bind_null(stmt, idx);
+      else duckdb_bind_uint64(stmt, idx, (uint64_t)rz);
+   }
    if (duckdb_bind_parameter_index(stmt, &idx, "rz_text") == DuckDBSuccess)
-      duckdb_bind_varchar(stmt, idx, zone_text);
+   {
+      if (is_probe) duckdb_bind_null(stmt, idx);
+      else duckdb_bind_varchar(stmt, idx, zone_text);
+   }
    if (duckdb_bind_parameter_index(stmt, &idx, "depth") == DuckDBSuccess)
       duckdb_bind_int32(stmt, idx, depth_idx);
    if (duckdb_bind_parameter_index(stmt, &idx, "xmin") == DuckDBSuccess)
@@ -2711,9 +2717,9 @@ static bool probe_import_fields(
       return false;
    }
 
-   size_t len = strlen(source_sql) + 64;
+   size_t len = strlen(source_sql) + 32;
    char *sql = (char *)malloc(len);
-   snprintf(sql, len, "SELECT * FROM (%s) AS _probe LIMIT 0", source_sql);
+   snprintf(sql, len, "DESCRIBE (%s)", source_sql);
 
    duckdb_prepared_statement stmt = NULL;
    if (duckdb_prepare(con, sql, &stmt) == DuckDBError)
@@ -2728,7 +2734,7 @@ static bool probe_import_fields(
       return false;
    }
 
-   bind_import_std_params(stmt, null, 0, "", 0, -180.0, -90.0, 180.0, 90.0, true);
+   bind_import_std_params(stmt, null, 0, null, 0, -180.0, -90.0, 180.0, 90.0, true);
 
    duckdb_result res;
    if (duckdb_execute_prepared(stmt, &res) == DuckDBError)
@@ -2744,14 +2750,39 @@ static bool probe_import_fields(
       return false;
    }
 
-   idx_t ncols = duckdb_column_count(&res);
-   char **names = (char **)calloc(ncols > 0 ? ncols : 1, sizeof(char *));
+   char **names = NULL;
    idx_t nf = 0;
-   for (idx_t c = 0; c < ncols; c++)
+   idx_t cap = 0;
+   while (true)
    {
-      const char *cname = duckdb_column_name(&res, c);
-      if (!is_import_meta_column(cname, zone_col))
-         names[nf++] = strdup(cname);
+      duckdb_data_chunk chunk = duckdb_fetch_chunk(res);
+      if (!chunk) break;
+      idx_t nrows = duckdb_data_chunk_get_size(chunk);
+      if (nrows > 0)
+      {
+         duckdb_vector col0 = duckdb_data_chunk_get_vector(chunk, 0);
+         duckdb_string_t *strs = (duckdb_string_t *)duckdb_vector_get_data(col0);
+         for (idx_t r = 0; r < nrows; r++)
+         {
+            uint32_t slen = duckdb_string_t_length(strs[r]);
+            const char *sdata = duckdb_string_t_data(&strs[r]);
+            char *cname = (char *)malloc((size_t)slen + 1);
+            memcpy(cname, sdata, slen);
+            cname[slen] = '\0';
+            if (!is_import_meta_column(cname, zone_col))
+            {
+               if (nf >= cap)
+               {
+                  cap = cap ? cap * 2 : 16;
+                  names = (char **)realloc(names, cap * sizeof(char *));
+               }
+               names[nf++] = cname;
+            }
+            else
+               free(cname);
+         }
+      }
+      duckdb_destroy_data_chunk(&chunk);
    }
    *out_fields = names;
    *out_nf = nf;
@@ -3309,6 +3340,8 @@ void RegisterDggalStoreFunctions(duckdb_connection connection)
       duckdb_table_function_set_init(tf_imp, StoreImportGlobalInit);
       duckdb_table_function_set_local_init(tf_imp, StoreImportLocalInit);
       duckdb_table_function_set_function(tf_imp, StoreImportScan);
+
+      duckdb_table_function_supports_projection_pushdown(tf_imp, true);
 
       duckdb_register_table_function(connection, tf_imp);
 

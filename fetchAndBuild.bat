@@ -48,13 +48,13 @@ if exist "sqlite\.git\" (
 )
 
 echo Fetching DGGAL DuckDB extension...
-if exist "dggal.duckdb\.git\" (
-    git -C dggal.duckdb pull
+if exist "dgduck\.git\" (
+    git -C dgduck pull
     if errorlevel 1 goto :error
-    git -C dggal.duckdb submodule update --init --recursive
+    git -C dgduck submodule update --init --recursive
     if errorlevel 1 goto :error
 ) else (
-    git clone -b main --single-branch --recurse-submodules https://github.com/ecere/dggal.duckdb
+    git clone -b main --single-branch --recurse-submodules https://github.com/ecere/dgduck
      if errorlevel 1 goto :error
 )
 
@@ -113,7 +113,7 @@ echo.
 echo **************************************
 echo ***** Building DuckDB Extensions *****
 echo **************************************
-cd /d "%BUILD_DIR%\dggal.duckdb"
+cd /d "%BUILD_DIR%\dgduck"
 if errorlevel 1 goto :error
 
 if exist "build" (
@@ -140,7 +140,7 @@ mingw32-make release -j4
 if errorlevel 1 goto :error
 
 echo.
-echo All done! The dggal and dggal_store DuckDB extensions have been built in '%BUILD_DIR%\dggal.duckdb\build'.
+echo All done! The dggal and dggal_store DuckDB extensions have been built in '%BUILD_DIR%\dgduck\build'.
 exit /b 0
 
 :error

@@ -36,11 +36,11 @@ else
     git clone -b main --single-branch https://github.com/ecere/sqlite
 fi
 
-if [ -d "dggal.duckdb/.git" ]; then
-    git -C dggal.duckdb pull
-    git -C dggal.duckdb submodule update --init --recursive
+if [ -d "dgduck/.git" ]; then
+    git -C dgduck pull
+    git -C dgduck submodule update --init --recursive
 else
-    git clone -b main --single-branch --recurse-submodules https://github.com/ecere/dggal.duckdb
+    git clone -b main --single-branch --recurse-submodules https://github.com/ecere/dgduck
 fi
 
 echo ""
@@ -85,7 +85,7 @@ echo ""
 echo "**************************************"
 echo "***** Building DuckDB Extensions *****"
 echo "**************************************"
-cd "$BUILD_DIR/dggal.duckdb"
+cd "$BUILD_DIR/dgduck"
 
 rm -rf build configure
 
@@ -94,4 +94,4 @@ make configure
 make release -j4 EC_DIR="$BUILD_DIR/eC" DGGAL_DIR="$BUILD_DIR/dggal" ECSQLITE_DIR="$BUILD_DIR/sqlite"
 
 echo ""
-echo "All done! The dggal and dggal_store DuckDB extensions have been built in '$BUILD_DIR/dggal.duckdb/build'."
+echo "All done! The dggal and dggal_store DuckDB extensions have been built in '$BUILD_DIR/dgduck/build'."

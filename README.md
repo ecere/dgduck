@@ -55,6 +55,7 @@ FROM dggal_sub_zones('IVEA3H', 'A4-0-A', 4) sz
 JOIN dggal_patch_template('IVEA3H', 'A4-0-A', 4) tpl ON sz.sub_idx = tpl.sub_idx
 LIMIT 5;
 ---
+```
 
 ### `dggal_store` Ingestion Patterns
 

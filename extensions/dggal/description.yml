@@ -9,7 +9,7 @@ extension:
     - ecere
 
 repo:
-  github: ecere/dggal.duckdb
+  github: ecere/dgduck
   ref: <COMMIT_SHA>
 
 docs:
@@ -215,4 +215,4 @@ docs:
     | `dggal_list_zones` | `(dggrs VARCHAR, level INTEGER) -> UBIGINT[]` | All global zones at `level`. |
     | `dggal_list_zones_bbox` | `(dggrs VARCHAR, level INTEGER, min_lat DOUBLE, min_lon DOUBLE, max_lat DOUBLE, max_lon DOUBLE) -> UBIGINT[]` | Zones at `level` intersecting the WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]` in degrees. |
 
-    For full documentation and examples, see the [dggal.duckdb repository](https://github.com).
+    For full documentation and examples, see the [dgduck repository](https://github.com/ecere/dgduck).

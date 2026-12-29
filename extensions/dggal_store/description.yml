@@ -9,7 +9,7 @@ extension:
     - ecere
 
 repo:
-  github: ecere/dggal.duckdb
+  github: ecere/dgduck
   ref: <COMMIT_SHA>
 
 docs:
@@ -138,4 +138,4 @@ docs:
     - `$lons`, `$lats` (`DOUBLE[]`): Vectorized WGS84 centroid arrays for all sub-zones in `$rz`.
     - `$x`, `$y` (`DOUBLE[]`): Vectorized native DGGRS CRS centroid arrays for all sub-zones in `$rz`.
 
-    See the [dggal.duckdb repository](https://github.com) for the complete `dggal` function reference.
+    See the [dgduck repository](https://github.com/ecere/dgduck) for the complete `dggal` function reference.

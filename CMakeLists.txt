@@ -33,7 +33,6 @@ if (DEFINED DUCKDB_EXTENSION_API_VERSION_UNSTABLE)
     add_definitions(-DDUCKDB_EXTENSION_API_VERSION_UNSTABLE=${DUCKDB_EXTENSION_API_VERSION_UNSTABLE})
 endif()
 
-# Building eC and DGGAL static libraries automatically via Make
 find_program(MAKE_EXE NAMES gmake mingw32-make make REQUIRED)
 
 if(WIN32)
@@ -239,57 +238,31 @@ if(DUCKDB_WASM_EXTENSION)
         string(REGEX REPLACE "\\[\\[nodiscard\\]\\]" "" PROMISE_H "${PROMISE_H}")
         file(WRITE "${CMAKE_BINARY_DIR}/emscripten/promise.h" "${PROMISE_H}")
     endif()
-
-    add_custom_target(build_dggal_deps
-        COMMAND ${MAKE_EXE} -C "${EC_DIR}" -f Makefile.wasm -j${N_JOBS} "EXTRA_CFLAGS=-I${CMAKE_BINARY_DIR}"
-        COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}" -f Makefile.wasm -j${N_JOBS} "EXTRA_CFLAGS=-I${CMAKE_BINARY_DIR}"
-        BYPRODUCTS
-            "${DGGAL_DIR}/obj/static.${PLATFORM}/libdggalStatic.a"
-            "${EC_DIR}/obj/${PLATFORM}/lib/libecrtStatic.a"
-            "${EC_DIR}/deps/zlib/obj/release.${PLATFORM}/libz.a"
-        COMMENT "Building WebAssembly eC and DGGAL static libraries with ${N_JOBS} jobs..."
-        VERBATIM
-    )
-else()
-    add_custom_target(build_dggal_deps
-        COMMAND ${MAKE_EXE} -C "${EC_DIR}/deps/zlib" -j${N_JOBS} ${EC_MAKE_FLAGS}
-        COMMAND ${MAKE_EXE} -C "${EC_DIR}" -j${N_JOBS} ${EC_MAKE_FLAGS}
-        COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}" -j${N_JOBS} ${EC_MAKE_FLAGS}
-        BYPRODUCTS
-           "${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalStatic.a"
-           "${EC_DIR}/obj/${PLATFORM}/lib/libecrtStatic.a"
-           "${EC_DIR}/deps/zlib/obj/release.${PLATFORM}/libz.a"
-        COMMENT "Building zlib, eC, and DGGAL static libraries with ${N_JOBS} jobs..."
-    )
 endif()
 
-if(EXTENSION_NAME STREQUAL "dggal_store")
-    if(DUCKDB_WASM_EXTENSION)
-        add_custom_target(build_dggal_store_deps
-            DEPENDS build_dggal_deps
-            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -j${N_JOBS} ARCH=x32 SQLITE_NOREGEXP=1
-            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -f Makefile.static -j${N_JOBS} COMPILER=wasm SQLITE_NOREGEXP=1
-            COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}/dggsStore" -f Makefile.static -j${N_JOBS} COMPILER=wasm
-            BYPRODUCTS
-                "${DGGAL_DIR}/dggsStore/obj/static.${PLATFORM}/libdggsStore.a"
-                "${ECSQLITE_DIR}/obj/${PLATFORM}/lib/libeCSQLiteStatic.a"
-            COMMENT "Building WebAssembly eCSQLite and dggsStore static libraries..."
-        )
-    else()
-        add_custom_target(build_dggal_store_deps
-            DEPENDS build_dggal_deps
-            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -j${N_JOBS} SQLITE_NOREGEXP=1 ${EC_MAKE_FLAGS}
-            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -f Makefile.static -j${N_JOBS} SQLITE_NOREGEXP=1 ${EC_MAKE_FLAGS}
-            COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}/dggsStore" -f Makefile.static -j${N_JOBS} ${EC_MAKE_FLAGS}
-            BYPRODUCTS
-                "${DGGAL_DIR}/dggsStore/obj/static.${PLATFORM}/libdggsStore.a"
-                "${ECSQLITE_DIR}/obj/${PLATFORM}/lib/libeCSQLiteStatic.a"
-            COMMENT "Building eCSQLite and dggsStore static libraries..."
-        )
-    endif()
-endif()
+if(EXTENSION_NAME STREQUAL "dggal")
+   if(DUCKDB_WASM_EXTENSION)
+       add_custom_target(build_dggal_deps
+           COMMAND ${MAKE_EXE} -C "${EC_DIR}" -f Makefile.wasm.slim -j${N_JOBS} "EXTRA_CFLAGS=-I${CMAKE_BINARY_DIR}"
+           COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}" -f Makefile.wasm.slim -j${N_JOBS} "EXTRA_CFLAGS=-I${CMAKE_BINARY_DIR}"
+           BYPRODUCTS
+               "${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalSlim.a"
+               "${EC_DIR}/obj/${PLATFORM}/lib/libecrtSlim.a"
+           COMMENT "Building WebAssembly eC and DGGAL (slim) static libraries with ${N_JOBS} jobs..."
+           VERBATIM
+       )
+   else()
+       add_custom_target(build_dggal_deps
+           COMMAND ${MAKE_EXE} -C "${EC_DIR}" -j${N_JOBS} ${EC_MAKE_FLAGS}
+           COMMAND ${MAKE_EXE} -C "${EC_DIR}/ecrt" -f Makefile.slim -j${N_JOBS} ${EC_MAKE_FLAGS}
+           COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}" -f Makefile.dggal.slim -j${N_JOBS} ${EC_MAKE_FLAGS}
+           BYPRODUCTS
+              "${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalSlim.a"
+              "${EC_DIR}/obj/${PLATFORM}/lib/libecrtSlim.a"
+           COMMENT "Building zlib, eC, and DGGAL static (slim) libraries with ${N_JOBS} jobs..."
+       )
+   endif()
 
-if(NOT EXTENSION_NAME STREQUAL "dggal_store")
    set(EXTENSION_SOURCES
            src/dggal_ext.c
            src/dggal_common.c
@@ -387,6 +360,23 @@ if(NOT EXTENSION_NAME STREQUAL "dggal_store")
 
    target_compile_options(${EXTENSION_NAME} PRIVATE -std=gnu11 -fno-strict-aliasing -fpic -DEC_STATIC)
 
+   if(NOT MSVC AND NOT APPLE AND NOT EMSCRIPTEN)
+      target_compile_options(dggal PRIVATE
+         -Os
+         -fvisibility=hidden
+         -ffunction-sections
+         -fdata-sections
+         -fno-unwind-tables
+         -fno-asynchronous-unwind-tables
+      )
+      target_link_options(dggal PRIVATE
+         -Wl,--gc-sections
+         -Wl,--exclude-libs,ALL
+         -Wl,-Bsymbolic
+         -Wl,--strip-all
+      )
+   endif()
+
    # Include own headers
    target_include_directories(${EXTENSION_NAME} PRIVATE src/include)
 
@@ -400,15 +390,13 @@ if(NOT EXTENSION_NAME STREQUAL "dggal_store")
 
    if(DUCKDB_WASM_EXTENSION)
        target_link_libraries(${EXTENSION_NAME} PRIVATE
-           "${DGGAL_DIR}/obj/static.linux.wasm/libdggalStatic.a"
-           "${EC_DIR}/obj/linux.wasm/lib/libecrtStatic.a"
-           "${EC_DIR}/deps/zlib/obj/release.linux.wasm/libz.a"
+           "${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalSlim.a"
+           "${EC_DIR}/obj/${PLATFORM}/lib/libecrtSlim.a"
        )
    else()
       target_link_libraries(${EXTENSION_NAME} PRIVATE
-              ${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalStatic.a
-              ${EC_DIR}/obj/${PLATFORM}/lib/libecrtStatic.a
-              ${EC_DIR}/deps/zlib/obj/release.${PLATFORM}/libz.a
+              ${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalSlim.a
+              ${EC_DIR}/obj/${PLATFORM}/lib/libecrtSlim.a
       )
    endif()
 
@@ -461,9 +449,8 @@ if(NOT EXTENSION_NAME STREQUAL "dggal_store")
        file(WRITE "${CMAKE_BINARY_DIR}/merge_dggal.mri"
            "CREATE ${CMAKE_BINARY_DIR}/libdggal.a\n"
            "ADDLIB ${CMAKE_BINARY_DIR}/libdggal_base.a\n"
-           "ADDLIB ${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalStatic.a\n"
-           "ADDLIB ${EC_DIR}/obj/${PLATFORM}/lib/libecrtStatic.a\n"
-           "ADDLIB ${EC_DIR}/deps/zlib/obj/release.${PLATFORM}/libz.a\n"
+           "ADDLIB ${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalSlim.a\n"
+           "ADDLIB ${EC_DIR}/obj/${PLATFORM}/lib/libecrtSlim.a\n"
            "${EXTRA_WASM_LIBS}"
            "SAVE\n"
            "END\n"
@@ -480,6 +467,50 @@ if(NOT EXTENSION_NAME STREQUAL "dggal_store")
 
 else()
     # dggal_store extension target
+
+   if(DUCKDB_WASM_EXTENSION)
+       add_custom_target(build_dggal_deps
+           COMMAND ${MAKE_EXE} -C "${EC_DIR}" -f Makefile.wasm -j${N_JOBS} "EXTRA_CFLAGS=-I${CMAKE_BINARY_DIR}"
+           COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}" -f Makefile.wasm -j${N_JOBS} "EXTRA_CFLAGS=-I${CMAKE_BINARY_DIR}"
+           BYPRODUCTS
+               "${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalStatic.a"
+               "${EC_DIR}/obj/${PLATFORM}/lib/libecrtStatic.a"
+               "${EC_DIR}/deps/zlib/obj/release.${PLATFORM}/libz.a"
+           COMMENT "Building WebAssembly eC and DGGAL static libraries with ${N_JOBS} jobs..."
+           VERBATIM
+       )
+        add_custom_target(build_dggal_store_deps
+            DEPENDS build_dggal_deps
+            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -j${N_JOBS} ARCH=x32 SQLITE_NOREGEXP=1
+            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -f Makefile.static -j${N_JOBS} COMPILER=wasm SQLITE_NOREGEXP=1
+            COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}/dggsStore" -f Makefile.static -j${N_JOBS} COMPILER=wasm
+            BYPRODUCTS
+                "${DGGAL_DIR}/dggsStore/obj/static.${PLATFORM}/libdggsStore.a"
+                "${ECSQLITE_DIR}/obj/${PLATFORM}/lib/libeCSQLiteStatic.a"
+            COMMENT "Building WebAssembly eCSQLite and dggsStore static libraries..."
+        )
+   else()
+       add_custom_target(build_dggal_deps
+           COMMAND ${MAKE_EXE} -C "${EC_DIR}/deps/zlib" -j${N_JOBS} ${EC_MAKE_FLAGS}
+           COMMAND ${MAKE_EXE} -C "${EC_DIR}" -j${N_JOBS} ${EC_MAKE_FLAGS}
+           COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}" -j${N_JOBS} ${EC_MAKE_FLAGS}
+           BYPRODUCTS
+              "${DGGAL_DIR}/obj/${PLATFORM}/lib/libdggalStatic.a"
+              "${EC_DIR}/obj/${PLATFORM}/lib/libecrtStatic.a"
+              "${EC_DIR}/deps/zlib/obj/release.${PLATFORM}/libz.a"
+           COMMENT "Building zlib, eC, and DGGAL static libraries with ${N_JOBS} jobs..."
+       )
+        add_custom_target(build_dggal_store_deps
+            DEPENDS build_dggal_deps
+            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -j${N_JOBS} SQLITE_NOREGEXP=1 ${EC_MAKE_FLAGS}
+            COMMAND ${MAKE_EXE} -C "${ECSQLITE_DIR}" -f Makefile.static -j${N_JOBS} SQLITE_NOREGEXP=1 ${EC_MAKE_FLAGS}
+            COMMAND ${MAKE_EXE} -C "${DGGAL_DIR}/dggsStore" -f Makefile.static -j${N_JOBS} ${EC_MAKE_FLAGS}
+            BYPRODUCTS
+                "${DGGAL_DIR}/dggsStore/obj/static.${PLATFORM}/libdggsStore.a"
+                "${ECSQLITE_DIR}/obj/${PLATFORM}/lib/libeCSQLiteStatic.a"
+            COMMENT "Building eCSQLite and dggsStore static libraries..."
+        )
+   endif()
 
     set(STORE_EXTENSION_SOURCES
        src/dggal_store_ext.c

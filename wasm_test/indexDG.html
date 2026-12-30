@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<body>
+<pre id="out">Running...</pre>
+<script type="module">
+  const out = document.getElementById('out');
+  try {
+    const cdn = 'https://' + 'esm.sh/@duckdb/duckdb-wasm@1.33.1-dev65.0';
+    const duckdb = await import(cdn);
+    const base = 'https://' + 'cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev65.0/dist/';
+
+    const worker = await duckdb.createWorker(base + 'duckdb-browser-eh.worker.js');
+    const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker);
+    await db.instantiate(base + 'duckdb-eh.wasm');
+    await db.open({ allowUnsignedExtensions: true });
+
+    const extUrl = new URL('./dggal.duckdb_extension.wasm', location.href).href;
+    const conn = await db.connect();
+    await conn.query(`LOAD '${extUrl}';`);
+
+    const res = await conn.query(`
+      SELECT
+        dggal_get_zone_from_wgs84_point('ISEA3H', 9, 45.4215, -75.6972) AS zone_id,
+        format('{:#x}', zone_id) AS zone_id_hex,
+        dggal_get_zone_text_id('ISEA3H', zone_id) AS zid_text,
+        dggal_get_zone_crs_centroid('ISEA3H', zone_id, 0) AS crs_centroid,
+        round(dggal_get_zone_area('ISEA3H', zone_id) / 1e6, 4) AS area_km2;
+    `);
+    out.textContent = JSON.stringify(
+      res.toArray().map(r => r.toJSON()),
+      (_, v) => typeof v === 'bigint' ? v.toString() : v,
+      2
+    );
+  } catch (err) {
+    out.textContent = 'ERROR:\n' + (err?.stack || err);
+  }
+</script>
+</body>
+</html>

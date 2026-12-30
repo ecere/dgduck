@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<body>
+<pre id="out">Running...</pre>
+<script type="module">
+  const out = document.getElementById('out');
+  try {
+    const cdn = 'https://' + 'esm.sh/@duckdb/duckdb-wasm@1.33.1-dev65.0';
+    const duckdb = await import(cdn);
+    const base = 'https://' + 'cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev65.0/dist/';
+
+    const worker = await duckdb.createWorker(base + 'duckdb-browser-eh.worker.js');
+    const db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker);
+    await db.instantiate(base + 'duckdb-eh.wasm');
+    await db.open({ allowUnsignedExtensions: true });
+
+    const extUrl = new URL('./dggal_store.duckdb_extension.wasm', location.href).href;
+    const conn = await db.connect();
+    await conn.query(`LOAD '${extUrl}';`);
+
+    const res = await conn.query(`
+      SELECT
+        dggal_get_zone_text_id('ISEA3H', dggal_get_zone_from_wgs84_point('ISEA3H', 9, 45.4215, -75.6972)) AS zid,
+        dggal_store_init(':memory:', 'data', 'elev', 'IVEA3H', 10, 14, 5, 'Elevation', 'WASM test') AS init_ok
+    `);
+    out.textContent = JSON.stringify(res.toArray().map(r => r.toJSON()), null, 2);
+  } catch (err) {
+    out.textContent = 'ERROR:\n' + (err?.stack || err);
+  }
+</script>
+</body>
+</html>

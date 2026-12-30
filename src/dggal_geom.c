@@ -2,6 +2,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
+
 #include "duckdb_extension.h"
 
 DUCKDB_EXTENSION_EXTERN
@@ -85,6 +87,56 @@ static void FnGetZoneWGS84Extent(duckdb_function_info info, duckdb_data_chunk in
 }
 
 static void FnGetZoneWGS84WKT(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+   idx_t count = duckdb_data_chunk_get_size(input);
+   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
+   duckdb_vector_ensure_validity_writable(output);
+   uint64_t *valid = duckdb_vector_get_validity(output);
+
+   for (idx_t i = 0; i < count; i++) {
+      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
+      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
+      DGGRSZone zone = (DGGRSZone)z_v[i];
+      GeoPoint verts[6];
+      int nv = DGGRS_getZoneWGS84Vertices(d, zone, verts);
+      if (nv < 3) { duckdb_validity_set_row_invalid(valid, i); continue; }
+      uint n = (uint)nv;
+
+      GeoPoint centroid;
+      DGGRS_getZoneWGS84Centroid(d, zone, &centroid);
+      double clon = Angle_in_Degrees(centroid.lon);
+
+      double lons[6], lats[6];
+      for (uint j = 0; j < n; j++) {
+         double lon = Angle_in_Degrees(verts[j].lon);
+         while (lon - clon > 180.0) lon -= 360.0;
+         while (lon - clon < -180.0) lon += 360.0;
+         lons[j] = lon;
+         lats[j] = Angle_in_Degrees(verts[j].lat);
+      }
+
+      // Enforce OGC counter-clockwise (CCW) exterior ring winding order
+      double area2 = 0.0;
+      for (uint j = 0; j < n; j++) {
+         uint k = (j + 1) % n;
+         area2 += lons[j] * lats[k] - lons[k] * lats[j];
+      }
+      bool reverse = area2 < 0.0;
+
+      char wkt[512];
+      size_t pos = snprintf(wkt, sizeof(wkt), "POLYGON((");
+      for (uint step = 0; step < n; step++) {
+         uint j = reverse ? (n - 1 - step) : step;
+         pos += snprintf(wkt + pos, sizeof(wkt) - pos, "%.12g %.12g, ", lons[j], lats[j]);
+      }
+      uint first = reverse ? (n - 1) : 0;
+      snprintf(wkt + pos, sizeof(wkt) - pos, "%.12g %.12g))", lons[first], lats[first]);
+
+      duckdb_vector_assign_string_element(output, i, wkt);
+   }
+}
+
+static void FnGetZoneWGS84RefinedWKT(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
    idx_t ncols = duckdb_data_chunk_get_column_count(input);
    duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
@@ -604,9 +656,13 @@ void RegisterDggalGeomFunctions(duckdb_connection connection) {
    dggal_reg_fn(connection, "dggal_get_zone_wgs84_centroid", (duckdb_logical_type[]){t_str, t_u64}, 2, st_geopt, FnGetZoneWGS84Centroid);
    dggal_reg_fn(connection, "dggal_get_zone_crs_centroid", (duckdb_logical_type[]){t_str, t_u64, t_u64}, 3, st_ptd, FnGetZoneCRSCentroid);
    dggal_reg_fn(connection, "dggal_get_zone_wgs84_extent", (duckdb_logical_type[]){t_str, t_u64}, 2, st_ext, FnGetZoneWGS84Extent);
-   dggal_reg_fns(connection, "dggal_get_zone_wgs84_wkt",
-      (duckdb_logical_type *[]){(duckdb_logical_type[]){t_str, t_u64, NULL}, (duckdb_logical_type[]){t_str, t_u64, t_int, NULL}, NULL},
+
+   dggal_reg_fn(connection, "dggal_get_zone_wgs84_wkt",
+      (duckdb_logical_type[]){t_str, t_u64}, 2,
       t_str, FnGetZoneWGS84WKT);
+   dggal_reg_fns(connection, "dggal_get_zone_wgs84_refined_wkt",
+      (duckdb_logical_type *[]){(duckdb_logical_type[]){t_str, t_u64, NULL}, (duckdb_logical_type[]){t_str, t_u64, t_int, NULL}, NULL},
+      t_str, FnGetZoneWGS84RefinedWKT);
 
    dggal_reg_fn(connection, "dggal_get_refinement_ratio", (duckdb_logical_type[]){t_str}, 1, t_int, FnGetRefinementRatio);
    dggal_reg_fn(connection, "dggal_get_max_dggrs_zone_level", (duckdb_logical_type[]){t_str}, 1, t_int, FnGetMaxDGGRSZoneLevel);

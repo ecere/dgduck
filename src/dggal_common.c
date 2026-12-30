@@ -75,6 +75,7 @@ void dggal_reg_fns(duckdb_connection con, const char *name, duckdb_logical_type 
 		duckdb_scalar_function_set_name(fn, name);
 		for (idx_t i = 0; overloads[k][i]; i++) duckdb_scalar_function_add_parameter(fn, overloads[k][i]);
 		duckdb_scalar_function_set_return_type(fn, ret);
+		duckdb_scalar_function_set_special_handling(fn);
 		duckdb_scalar_function_set_function(fn, cb);
 		duckdb_add_scalar_function_to_set(set, fn);
 		duckdb_destroy_scalar_function(&fn);

@@ -21,7 +21,15 @@ SELECT
    dggal_get_zone_text_id('ISEA3H', zone_id) AS zid_text,
    dggal_get_zone_crs_centroid('ISEA3H', zone_id, 0) AS crs_centroid,
    dggal_get_zone_area('ISEA3H', zone_id) / 1e6 AS area_km2,
-   dggal_get_zone_wgs84_wkt('ISEA3H', zone_id) AS wkt;
+   dggal_get_zone_wgs84_wkt('ISEA3H', zone_id) AS wkt,
+   dggal_get_zone_wgs84_refined_wkt('ISEA3H', zone_id) AS refined_wkt;
+
+-- List and compact zones intersecting a bounding box as a streamable table (or scalar UBIGINT[] array)
+SELECT zone_id, zid_text, level, edge_count, lat, lon
+FROM dggal_zones('ISEA3H', level := 10, bbox := [44.0, -76.0, 46.0, -74.0], compact := true)
+LIMIT 5;
+
+SELECT len(dggal_list_zones('ISEA3H', 10, [44.0, -76.0, 46.0, -74.0])) AS zone_count;
 
 -- Enumerate sub-zones with deterministic sub_idx, WGS84 & 5x6 CRS coordinates, parents, children, and neighbors
 SELECT
@@ -54,7 +62,6 @@ SELECT sz.sub_idx, sz.zid_text, sz.lat, sz.lon, tpl.local_x, tpl.local_y, tpl.lo
 FROM dggal_sub_zones('IVEA3H', 'A4-0-A', 4) sz
 JOIN dggal_patch_template('IVEA3H', 'A4-0-A', 4) tpl ON sz.sub_idx = tpl.sub_idx
 LIMIT 5;
----
 ```
 
 ### `dggal_store` Ingestion Patterns
@@ -182,7 +189,7 @@ SELECT SUM(cells_written) FROM dggal_store_import(
 #### 4. Vector / Point Aggregation (Parquet / Spatial Bounded by `$xmin`, `$ymin`, `$xmax`, `$ymax`)
 
 ```sql
--- Generate sample points Parquet file over Ottawa-Gatineau
+-- Generate sample points Parquet file
 COPY (
    SELECT 45.0 + (i % 100) * 0.01 AS lat, -76.5 + (i // 100) * 0.015 AS lon
    FROM range(10000) t(i)
@@ -481,16 +488,19 @@ Pass any of these 19 exact identifiers as the `dggrs` argument:
 |    Primary boundary vertices of `zone` in WGS84 geodetic coordinates (`lat`, `lon` in degrees). |
 |    `(dggrs VARCHAR, zone UBIGINT) → STRUCT(lat DOUBLE, lon DOUBLE)[]` |
 | **`dggal_get_zone_wgs84_refined_vertices`** |
-|    Boundary vertices of `zone` in WGS84 geodetic coordinates (in degrees), including intermediate edge points to accurately represent curved zone geometry (`edge_refinement` is optional, defaults to `0`, and is reserved for future use). |
+|    Boundary vertices of `zone` in WGS84 geodetic coordinates (in degrees), refined with intermediate edge points (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
 |    `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) → STRUCT(lat DOUBLE, lon DOUBLE)[]` |
 | **`dggal_get_zone_crs_vertices`** |
 |    Primary boundary vertices of `zone` in `crs` (`0` uses the DGGRS native CRS). |
 |    `(dggrs VARCHAR, zone UBIGINT, crs UBIGINT) → STRUCT(x DOUBLE, y DOUBLE)[]` |
 | **`dggal_get_zone_refined_crs_vertices`** |
-|    Boundary vertices of `zone` in `crs` (`0` uses the DGGRS native CRS), including intermediate edge points to accurately represent curved zone geometry (`edge_refinement` is optional, defaults to `0`, and is reserved for future use). |
+|    Boundary vertices of `zone` in `crs` (`0` uses the DGGRS native CRS), refined with intermediate edge points (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
 |    `(dggrs VARCHAR, zone UBIGINT, crs UBIGINT[, edge_refinement INTEGER]) → STRUCT(x DOUBLE, y DOUBLE)[]` |
 | **`dggal_get_zone_wgs84_wkt`** |
-|    WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order), with optional `edge_refinement` subdivisions per edge (defaults to `0`; reserved for future use). |
+|    WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order) from its primary boundary vertices, with centroid-centered longitude wrapping and counter-clockwise exterior ring winding. |
+|    `(dggrs VARCHAR, zone UBIGINT) → VARCHAR` |
+| **`dggal_get_zone_wgs84_refined_wkt`** |
+|    WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order) from its refined boundary vertices (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
 |    `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) → VARCHAR` |
 
 ### Zone Lookup & Extent Listing
@@ -515,12 +525,12 @@ Pass any of these 19 exact identifiers as the `dggrs` argument:
 
 | Listing Zones |
 | :--- |
+| **`dggal_zones`** |
+|    Table function streaming zones of `dggrs` at `level` (default `0`), optionally filtered by WGS84 `bbox := [min_lat, min_lon, max_lat, max_lon]` in degrees and compacted with `compact := true`. |
+|    `(dggrs VARCHAR[, level INTEGER, bbox DOUBLE[], compact BOOLEAN]) → TABLE(zone_id UBIGINT, zid_text VARCHAR, level INTEGER, edge_count INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE)` |
 | **`dggal_list_zones`** |
-|    All global zones at `level`. |
-|    `(dggrs VARCHAR, level INTEGER) → UBIGINT[]` |
-| **`dggal_list_zones_bbox`** |
-|    Zones at `level` intersecting the WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]` in degrees. |
-|    `(dggrs VARCHAR, level INTEGER, min_lat DOUBLE, min_lon DOUBLE, max_lat DOUBLE, max_lon DOUBLE) → UBIGINT[]` |
+|    All global zones at `level`, or zones intersecting the optional WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]` in degrees. |
+|    `(dggrs VARCHAR, level INTEGER[, bbox DOUBLE[]]) → UBIGINT[]` |
 
 ### SQLite / DGGS-UBJSON Data Store (`dggal_store` Extension)
 
@@ -529,7 +539,7 @@ The `dggal_store` extension exposes all `dggal` functions above plus functions t
 | SQLite / DGGS-UBJSON Data Store |
 | :--- |
 | **`dggal_store_read`** |
-|    Table function querying `alias` at `level` (with optional `root_zone`, `fields`, `bbox`, and `packets` named arguments).
+|    Table function querying `alias` at `level` (with optional `root_zone`, `fields`, `bbox`, and `packets` named arguments). |
 |    `(alias VARCHAR, level INTEGER, root_zone UBIGINT, fields VARCHAR[], bbox DOUBLE[], packets BOOLEAN) → TABLE(...)` |
 |    When `packets := false` (default), returns `TABLE(zone_id UBIGINT, zid_text VARCHAR, root_zone UBIGINT, rz_text VARCHAR, depth INTEGER, edge_count INTEGER, sub_idx INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE, <field> DOUBLE, ...)`. |
 |    When `packets := true`, returns `TABLE(root_zone UBIGINT, rz_text VARCHAR, depth INTEGER, edge_count INTEGER, <field> DOUBLE[], ...)`. |

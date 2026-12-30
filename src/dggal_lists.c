@@ -8,6 +8,7 @@ DUCKDB_EXTENSION_EXTERN
 DGGRS dggal_get_cached_dggrs(const char *name, idx_t len);
 
 void dggal_reg_fn(duckdb_connection con, const char *name, duckdb_logical_type *params, idx_t n_params, duckdb_logical_type ret, duckdb_scalar_function_t cb);
+void dggal_reg_fns(duckdb_connection con, const char *name, duckdb_logical_type **overloads, duckdb_logical_type ret, duckdb_scalar_function_t cb);
 
 extern Module g_mDGGAL;
 
@@ -129,41 +130,48 @@ static void FnGetSubZones(duckdb_function_info info, duckdb_data_chunk input, du
 
 static void FnListZones(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
 	idx_t count = duckdb_data_chunk_get_size(input);
-	duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
-	int32_t *lvl_v = (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
+	idx_t ncols = duckdb_data_chunk_get_column_count(input);
+
+	duckdb_vector dggrs_vec = duckdb_data_chunk_get_vector(input, 0);
+	duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(dggrs_vec);
+	uint64_t *dggrs_valid = duckdb_vector_get_validity(dggrs_vec);
+
+	duckdb_vector lvl_vec = duckdb_data_chunk_get_vector(input, 1);
+	int32_t *lvl_v = (int32_t *)duckdb_vector_get_data(lvl_vec);
+	uint64_t *lvl_valid = duckdb_vector_get_validity(lvl_vec);
+
+	duckdb_vector bbox_v = (ncols >= 3) ? duckdb_data_chunk_get_vector(input, 2) : NULL;
+	duckdb_list_entry *bbox_entries = bbox_v ? (duckdb_list_entry *)duckdb_vector_get_data(bbox_v) : NULL;
+	double *bbox_data = bbox_v ? (double *)duckdb_vector_get_data(duckdb_list_vector_get_child(bbox_v)) : NULL;
+	uint64_t *bbox_valid = bbox_v ? duckdb_vector_get_validity(bbox_v) : NULL;
+
 	duckdb_vector_ensure_validity_writable(output);
 	uint64_t *valid = duckdb_vector_get_validity(output);
 	idx_t offset = 0;
 
 	for (idx_t i = 0; i < count; i++) {
+		if ((dggrs_valid && !duckdb_validity_row_is_valid(dggrs_valid, i)) ||
+		    (lvl_valid && !duckdb_validity_row_is_valid(lvl_valid, i))) {
+			duckdb_validity_set_row_invalid(valid, i);
+			continue;
+		}
 		DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
 		if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
-		Array arr = DGGRS_listZones(d, lvl_v[i], null);
-		if (!arr) { duckdb_validity_set_row_invalid(valid, i); continue; }
-		idx_t n = (idx_t)Array_get_size(arr);
-		write_u64_list(output, i, offset, (const uint64_t *)IPTR(arr, Array)->array, n);
-		offset += n;
-		deletei(arr);
-	}
-}
 
-static void FnListZonesBBox(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
-	idx_t count = duckdb_data_chunk_get_size(input);
-	duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
-	int32_t *lvl_v = (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
-	double *min_lat = (double *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2));
-	double *min_lon = (double *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 3));
-	double *max_lat = (double *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 4));
-	double *max_lon = (double *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 5));
-	duckdb_vector_ensure_validity_writable(output);
-	uint64_t *valid = duckdb_vector_get_validity(output);
-	idx_t offset = 0;
+		GeoExtent bbox = wholeWorld;
+		GeoExtent *pbbox = null;
+		if (bbox_v && (!bbox_valid || duckdb_validity_row_is_valid(bbox_valid, i))) {
+			if (bbox_entries[i].length >= 4) {
+				idx_t boff = bbox_entries[i].offset;
+				bbox.ll.lat = Degrees(bbox_data[boff + 0]);
+				bbox.ll.lon = Degrees(bbox_data[boff + 1]);
+				bbox.ur.lat = Degrees(bbox_data[boff + 2]);
+				bbox.ur.lon = Degrees(bbox_data[boff + 3]);
+				pbbox = &bbox;
+			}
+		}
 
-	for (idx_t i = 0; i < count; i++) {
-		DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-		if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
-		GeoExtent bbox = { { Degrees(min_lat[i]), Degrees(min_lon[i]) }, { Degrees(max_lat[i]), Degrees(max_lon[i]) } };
-		Array arr = DGGRS_listZones(d, lvl_v[i], &bbox);
+		Array arr = DGGRS_listZones(d, lvl_v[i], pbbox);
 		if (!arr) { duckdb_validity_set_row_invalid(valid, i); continue; }
 		idx_t n = (idx_t)Array_get_size(arr);
 		write_u64_list(output, i, offset, (const uint64_t *)IPTR(arr, Array)->array, n);
@@ -709,6 +717,260 @@ void RegisterDggalSubZonesFunction(duckdb_connection connection)
    duckdb_destroy_table_function(&tf);
 }
 
+// ============================================================================
+// Table function: dggal_zones(dggrs, level := 0, bbox := ..., compact := false)
+// Columns: zone_id, zid_text, level, edge_count, lat, lon, x, y
+// ============================================================================
+
+typedef struct {
+   DGGRS dggrs;
+   int level;
+   bool has_bbox;
+   GeoExtent bbox;
+   bool compact;
+} ZonesBindData;
+
+typedef struct {
+   idx_t offset;
+   idx_t total_count;
+   idx_t col_count;
+   idx_t *col_ids;
+   Array zones;
+} ZonesInitData;
+
+static void destroy_zones_bind(void *data)
+{
+   free(data);
+}
+
+static void destroy_zones_init(void *data)
+{
+   ZonesInitData *idata = (ZonesInitData *)data;
+   if (!idata) return;
+   if (idata->zones) deletei(idata->zones);
+   free(idata->col_ids);
+   free(idata);
+}
+
+static void ZonesBind(duckdb_bind_info info)
+{
+   duckdb_value v_dggrs = duckdb_bind_get_parameter(info, 0);
+   char *dggrs_str = duckdb_is_null_value(v_dggrs) ? null : duckdb_get_varchar(v_dggrs);
+   DGGRS dggrs = dggrs_str ? dggal_get_cached_dggrs(dggrs_str, (idx_t)strlen(dggrs_str)) : null;
+   if (dggrs_str) duckdb_free(dggrs_str);
+   duckdb_destroy_value(&v_dggrs);
+
+   if (!dggrs)
+   {
+      duckdb_bind_set_error(info, "Unknown DGGRS in dggal_zones");
+      return;
+   }
+
+   int level = 0;
+   duckdb_value v_lvl = duckdb_bind_get_named_parameter(info, "level");
+   if (v_lvl)
+   {
+      if (!duckdb_is_null_value(v_lvl))
+         level = duckdb_get_int32(v_lvl);
+      duckdb_destroy_value(&v_lvl);
+   }
+   if (level < 0)
+   {
+      duckdb_bind_set_error(info, "Level must be >= 0 in dggal_zones");
+      return;
+   }
+
+   bool has_bbox = false;
+   GeoExtent bbox = wholeWorld;
+   duckdb_value v_bbox = duckdb_bind_get_named_parameter(info, "bbox");
+   if (v_bbox)
+   {
+      if (!duckdb_is_null_value(v_bbox) && duckdb_get_list_size(v_bbox) >= 4)
+      {
+         duckdb_value c0 = duckdb_get_list_child(v_bbox, 0);
+         duckdb_value c1 = duckdb_get_list_child(v_bbox, 1);
+         duckdb_value c2 = duckdb_get_list_child(v_bbox, 2);
+         duckdb_value c3 = duckdb_get_list_child(v_bbox, 3);
+         bbox.ll.lat = Degrees(duckdb_get_double(c0));
+         bbox.ll.lon = Degrees(duckdb_get_double(c1));
+         bbox.ur.lat = Degrees(duckdb_get_double(c2));
+         bbox.ur.lon = Degrees(duckdb_get_double(c3));
+         has_bbox = true;
+         duckdb_destroy_value(&c0);
+         duckdb_destroy_value(&c1);
+         duckdb_destroy_value(&c2);
+         duckdb_destroy_value(&c3);
+      }
+      duckdb_destroy_value(&v_bbox);
+   }
+
+   bool compact = false;
+   duckdb_value v_compact = duckdb_bind_get_named_parameter(info, "compact");
+   if (v_compact)
+   {
+      if (!duckdb_is_null_value(v_compact))
+         compact = duckdb_get_bool(v_compact);
+      duckdb_destroy_value(&v_compact);
+   }
+
+   duckdb_logical_type t_u64 = duckdb_create_logical_type(DUCKDB_TYPE_UBIGINT);
+   duckdb_logical_type t_str = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
+   duckdb_logical_type t_i32 = duckdb_create_logical_type(DUCKDB_TYPE_INTEGER);
+   duckdb_logical_type t_dbl = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
+
+   duckdb_bind_add_result_column(info, "zone_id", t_u64);    // col 0
+   duckdb_bind_add_result_column(info, "zid_text", t_str);   // col 1
+   duckdb_bind_add_result_column(info, "level", t_i32);      // col 2
+   duckdb_bind_add_result_column(info, "edge_count", t_i32); // col 3
+   duckdb_bind_add_result_column(info, "lat", t_dbl);        // col 4
+   duckdb_bind_add_result_column(info, "lon", t_dbl);        // col 5
+   duckdb_bind_add_result_column(info, "x", t_dbl);          // col 6
+   duckdb_bind_add_result_column(info, "y", t_dbl);          // col 7
+
+   duckdb_destroy_logical_type(&t_u64);
+   duckdb_destroy_logical_type(&t_str);
+   duckdb_destroy_logical_type(&t_i32);
+   duckdb_destroy_logical_type(&t_dbl);
+
+   ZonesBindData *bdata = (ZonesBindData *)calloc(1, sizeof(ZonesBindData));
+   bdata->dggrs = dggrs;
+   bdata->level = level;
+   bdata->has_bbox = has_bbox;
+   bdata->bbox = bbox;
+   bdata->compact = compact;
+
+   duckdb_bind_set_bind_data(info, bdata, destroy_zones_bind);
+}
+
+static void ZonesInit(duckdb_init_info info)
+{
+   ZonesBindData *bdata = (ZonesBindData *)duckdb_init_get_bind_data(info);
+   ZonesInitData *idata = (ZonesInitData *)calloc(1, sizeof(ZonesInitData));
+
+   idata->col_count = duckdb_init_get_column_count(info);
+   if (idata->col_count > 0)
+   {
+      idata->col_ids = (idx_t *)malloc(idata->col_count * sizeof(idx_t));
+      for (idx_t i = 0; i < idata->col_count; i++)
+         idata->col_ids[i] = duckdb_init_get_column_index(info, i);
+   }
+
+   if (bdata && bdata->dggrs)
+   {
+      idata->zones = DGGRS_listZones(bdata->dggrs, bdata->level, bdata->has_bbox ? &bdata->bbox : null);
+      if (idata->zones && bdata->compact)
+         DGGRS_compactZones(bdata->dggrs, idata->zones);
+      idata->total_count = idata->zones ? (idx_t)Array_get_size(idata->zones) : 0;
+   }
+
+   duckdb_init_set_max_threads(info, 1);
+   duckdb_init_set_init_data(info, idata, destroy_zones_init);
+}
+
+static void ZonesScan(duckdb_function_info info, duckdb_data_chunk output)
+{
+   ZonesBindData *bdata = (ZonesBindData *)duckdb_function_get_bind_data(info);
+   ZonesInitData *idata = (ZonesInitData *)duckdb_function_get_init_data(info);
+
+   if (!bdata || !idata || idata->offset >= idata->total_count || !idata->zones)
+   {
+      duckdb_data_chunk_set_size(output, 0);
+      return;
+   }
+
+   idx_t vec_cap = duckdb_vector_size();
+   idx_t rem = idata->total_count - idata->offset;
+   idx_t chunk_n = rem < vec_cap ? rem : vec_cap;
+   idx_t off = idata->offset;
+   const DGGRSZone *zones = (const DGGRSZone *)IPTR(idata->zones, Array)->array;
+
+   duckdb_data_chunk_set_size(output, chunk_n);
+
+   for (idx_t c = 0; c < idata->col_count; c++)
+   {
+      idx_t orig_col = idata->col_ids[c];
+      duckdb_vector out_v = duckdb_data_chunk_get_vector(output, c);
+
+      if (orig_col == 0) // zone_id
+      {
+         uint64_t *dst = (uint64_t *)duckdb_vector_get_data(out_v);
+         memcpy(dst, zones + off, chunk_n * sizeof(uint64_t));
+      }
+      else if (orig_col == 1) // zid_text
+      {
+         char zoneText[256];
+         for (idx_t i = 0; i < chunk_n; i++)
+         {
+            DGGRS_getZoneTextID(bdata->dggrs, zones[off + i], zoneText);
+            duckdb_vector_assign_string_element(out_v, i, zoneText);
+         }
+      }
+      else if (orig_col == 2) // level
+      {
+         int32_t *dst = (int32_t *)duckdb_vector_get_data(out_v);
+         for (idx_t i = 0; i < chunk_n; i++)
+            dst[i] = (int32_t)DGGRS_getZoneLevel(bdata->dggrs, zones[off + i]);
+      }
+      else if (orig_col == 3) // edge_count
+      {
+         int32_t *dst = (int32_t *)duckdb_vector_get_data(out_v);
+         for (idx_t i = 0; i < chunk_n; i++)
+            dst[i] = (int32_t)DGGRS_countZoneEdges(bdata->dggrs, zones[off + i]);
+      }
+      else if (orig_col == 4 || orig_col == 5) // lat, lon
+      {
+         double *dst = (double *)duckdb_vector_get_data(out_v);
+         for (idx_t i = 0; i < chunk_n; i++)
+         {
+            GeoPoint pt;
+            DGGRS_getZoneWGS84Centroid(bdata->dggrs, zones[off + i], &pt);
+            dst[i] = (orig_col == 4) ? Angle_in_Degrees(pt.lat) : Angle_in_Degrees(pt.lon);
+         }
+      }
+      else if (orig_col == 6 || orig_col == 7) // x, y (native DGGRS CRS)
+      {
+         double *dst = (double *)duckdb_vector_get_data(out_v);
+         for (idx_t i = 0; i < chunk_n; i++)
+         {
+            Pointd pt;
+            DGGRS_getZoneCRSCentroid(bdata->dggrs, zones[off + i], 0, &pt);
+            dst[i] = (orig_col == 6) ? pt.x : pt.y;
+         }
+      }
+   }
+
+   idata->offset += chunk_n;
+}
+
+void RegisterDggalZonesFunction(duckdb_connection connection)
+{
+   duckdb_table_function tf = duckdb_create_table_function();
+   duckdb_logical_type t_str = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
+   duckdb_logical_type t_i32 = duckdb_create_logical_type(DUCKDB_TYPE_INTEGER);
+   duckdb_logical_type t_dbl = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
+   duckdb_logical_type t_dbl_list = duckdb_create_list_type(t_dbl);
+   duckdb_logical_type t_bool = duckdb_create_logical_type(DUCKDB_TYPE_BOOLEAN);
+
+   duckdb_table_function_set_name(tf, "dggal_zones");
+   duckdb_table_function_add_parameter(tf, t_str);
+   duckdb_table_function_add_named_parameter(tf, "level", t_i32);
+   duckdb_table_function_add_named_parameter(tf, "bbox", t_dbl_list);
+   duckdb_table_function_add_named_parameter(tf, "compact", t_bool);
+   duckdb_table_function_supports_projection_pushdown(tf, true);
+   duckdb_table_function_set_bind(tf, ZonesBind);
+   duckdb_table_function_set_init(tf, ZonesInit);
+   duckdb_table_function_set_function(tf, ZonesScan);
+
+   duckdb_register_table_function(connection, tf);
+
+   duckdb_destroy_logical_type(&t_str);
+   duckdb_destroy_logical_type(&t_i32);
+   duckdb_destroy_logical_type(&t_dbl);
+   duckdb_destroy_logical_type(&t_dbl_list);
+   duckdb_destroy_logical_type(&t_bool);
+   duckdb_destroy_table_function(&tf);
+}
+
 void RegisterDggalListFunctions(duckdb_connection connection)
 {
    duckdb_logical_type t_str = duckdb_create_logical_type(DUCKDB_TYPE_VARCHAR);
@@ -743,9 +1005,18 @@ void RegisterDggalListFunctions(duckdb_connection connection)
    dggal_reg_fn(connection, "dggal_get_sub_zones", p_sui, 3, t_u64_list, FnGetSubZones);
    dggal_reg_fn(connection, "dggal_get_sub_zone_wgs84_centroids", p_sai, 3, t_ll_list, FnGetSubZoneWGS84Centroids);
    dggal_reg_fn(connection, "dggal_get_sub_zone_crs_centroids", p_sai, 3, t_xy_list, FnGetSubZoneCRSCentroids);
-   dggal_reg_fn(connection, "dggal_list_zones", p_si, 2, t_u64_list, FnListZones);
-   dggal_reg_fn(connection, "dggal_list_zones_bbox", p_sidddd, 6, t_u64_list, FnListZonesBBox);
+
+   {
+      duckdb_logical_type t_dbl_list = duckdb_create_list_type(t_dbl);
+      duckdb_logical_type p_si[]  = { t_str, t_int, NULL };
+	   duckdb_logical_type p_sid[] = { t_str, t_int, t_dbl_list, NULL };
+	   dggal_reg_fns(connection, "dggal_list_zones", (duckdb_logical_type *[]){ p_si, p_sid, NULL }, t_u64_list, FnListZones);
+      duckdb_destroy_logical_type(&t_dbl_list);
+   }
+
    dggal_reg_fn(connection, "dggal_compact_zones", p_sul, 2, t_u64_list, FnCompactZones);
+
+   RegisterDggalZonesFunction(connection);
 
    duckdb_destroy_logical_type(&t_str);
    duckdb_destroy_logical_type(&t_u64);

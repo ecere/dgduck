@@ -187,10 +187,11 @@ docs:
     | Function | Parameters & Return Type | Description |
     | :--- | :--- | :--- |
     | `dggal_get_zone_wgs84_vertices` | `(dggrs VARCHAR, zone UBIGINT) -> STRUCT(lat DOUBLE, lon DOUBLE)[]` | Primary boundary vertices of `zone` in WGS84 geodetic coordinates (`lat`, `lon` in degrees). |
-    | `dggal_get_zone_wgs84_refined_vertices` | `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) -> STRUCT(lat DOUBLE, lon DOUBLE)[]` | Boundary vertices of `zone` in WGS84 geodetic coordinates (in degrees), including intermediate edge points to accurately represent curved zone geometry (`edge_refinement` is optional, defaults to `0`, and is reserved for future use). |
+    | `dggal_get_zone_wgs84_refined_vertices` | `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) -> STRUCT(lat DOUBLE, lon DOUBLE)[]` | Boundary vertices of `zone` in WGS84 geodetic coordinates (in degrees), refined with intermediate edge points (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
     | `dggal_get_zone_crs_vertices` | `(dggrs VARCHAR, zone UBIGINT, crs UBIGINT) -> STRUCT(x DOUBLE, y DOUBLE)[]` | Primary boundary vertices of `zone` in `crs` (`0` uses the DGGRS native CRS). |
-    | `dggal_get_zone_refined_crs_vertices` | `(dggrs VARCHAR, zone UBIGINT, crs UBIGINT[, edge_refinement INTEGER]) -> STRUCT(x DOUBLE, y DOUBLE)[]` | Boundary vertices of `zone` in `crs` (`0` uses the DGGRS native CRS), including intermediate edge points to accurately represent curved zone geometry (`edge_refinement` is optional, defaults to `0`, and is reserved for future use). |
-    | `dggal_get_zone_wgs84_wkt` | `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) -> VARCHAR` | WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order), with optional `edge_refinement` subdivisions per edge (defaults to `0`; reserved for future use). |
+    | `dggal_get_zone_refined_crs_vertices` | `(dggrs VARCHAR, zone UBIGINT, crs UBIGINT[, edge_refinement INTEGER]) -> STRUCT(x DOUBLE, y DOUBLE)[]` | Boundary vertices of `zone` in `crs` (`0` uses the DGGRS native CRS), refined with intermediate edge points (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
+    | `dggal_get_zone_wgs84_wkt` | `(dggrs VARCHAR, zone UBIGINT) -> VARCHAR` | WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order) from its primary boundary vertices, with centroid-centered longitude wrapping and counter-clockwise exterior ring winding. |
+    | `dggal_get_zone_wgs84_refined_wkt` | `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) -> VARCHAR` | WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order) from its refined boundary vertices (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
 
     ### Zone Lookup & Extent Listing
 
@@ -212,7 +213,7 @@ docs:
 
     | Function | Parameters & Return Type | Description |
     | :--- | :--- | :--- |
-    | `dggal_list_zones` | `(dggrs VARCHAR, level INTEGER) -> UBIGINT[]` | All global zones at `level`. |
-    | `dggal_list_zones_bbox` | `(dggrs VARCHAR, level INTEGER, min_lat DOUBLE, min_lon DOUBLE, max_lat DOUBLE, max_lon DOUBLE) -> UBIGINT[]` | Zones at `level` intersecting the WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]` in degrees. |
+    | `dggal_zones` | `(dggrs VARCHAR[, level INTEGER, bbox DOUBLE[], compact BOOLEAN]) -> TABLE(zone_id UBIGINT, zid_text VARCHAR, level INTEGER, edge_count INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE)` | Table function streaming zones of `dggrs` at `level` (default `0`), optionally filtered by WGS84 `bbox := [min_lat, min_lon, max_lat, max_lon]` and compacted with `compact := true`. |
+    | `dggal_list_zones` | `(dggrs VARCHAR, level INTEGER[, bbox DOUBLE[]]) -> UBIGINT[]` | All global zones at `level`, or zones intersecting the optional WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]`. |
 
     For full documentation and examples, see the [dgduck repository](https://github.com/ecere/dgduck).

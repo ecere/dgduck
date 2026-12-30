@@ -82,7 +82,7 @@ SELECT
 query II
 SELECT
     len(dggal_get_zone_wgs84_vertices('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'))),
-    starts_with(dggal_get_zone_wgs84_wkt('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), 0), 'POLYGON');
+    starts_with(dggal_get_zone_wgs84_refined_wkt('ISEA3H', dggal_get_zone_from_text_id('ISEA3H', 'A4-0-A'), 0), 'POLYGON');
 ----
 5	1
 

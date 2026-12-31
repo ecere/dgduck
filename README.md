@@ -26,7 +26,7 @@ SELECT
 
 -- List and compact zones intersecting a bounding box as a streamable table (or scalar UBIGINT[] array)
 SELECT zone_id, zid_text, level, edge_count, lat, lon
-FROM dggal_zones('ISEA3H', level := 10, bbox := [44.0, -76.0, 46.0, -74.0], compact := true)
+FROM dggal_zones('ISEA3H', 10, bbox := [44.0, -76.0, 46.0, -74.0], compact := true)
 LIMIT 5;
 
 SELECT len(dggal_list_zones('ISEA3H', 10, [44.0, -76.0, 46.0, -74.0])) AS zone_count;
@@ -532,8 +532,8 @@ Pass any of these 19 exact identifiers as the `dggrs` argument:
 | Listing Zones |
 | :--- |
 | **`dggal_zones`** |
-|    Table function streaming zones of `dggrs` at `level` (default `0`), optionally filtered by WGS84 `bbox := [min_lat, min_lon, max_lat, max_lon]` in degrees and compacted with `compact := true`. |
-|    `(dggrs VARCHAR[, level INTEGER, bbox DOUBLE[], compact BOOLEAN]) → TABLE(zone_id UBIGINT, zid_text VARCHAR, level INTEGER, edge_count INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE)` |
+|    Table function streaming zones of `dggrs` at `level`, optionally filtered by WGS84 `bbox := [min_lat, min_lon, max_lat, max_lon]` in degrees and compacted with `compact := true` (default `false`). |
+|    `(dggrs VARCHAR, level INTEGER[, bbox DOUBLE[], compact BOOLEAN]) → TABLE(zone_id UBIGINT, zid_text VARCHAR, level INTEGER, edge_count INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE)` |
 | **`dggal_list_zones`** |
 |    All global zones at `level`, or zones intersecting the optional WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]` in degrees. |
 |    `(dggrs VARCHAR, level INTEGER[, bbox DOUBLE[]]) → UBIGINT[]` |

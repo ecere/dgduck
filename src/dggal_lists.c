@@ -767,7 +767,7 @@ static void ZonesBind(duckdb_bind_info info)
    }
 
    int level = 0;
-   duckdb_value v_lvl = duckdb_bind_get_named_parameter(info, "level");
+   duckdb_value v_lvl = duckdb_bind_get_parameter(info, 1);
    if (v_lvl)
    {
       if (!duckdb_is_null_value(v_lvl))
@@ -953,7 +953,7 @@ void RegisterDggalZonesFunction(duckdb_connection connection)
 
    duckdb_table_function_set_name(tf, "dggal_zones");
    duckdb_table_function_add_parameter(tf, t_str);
-   duckdb_table_function_add_named_parameter(tf, "level", t_i32);
+   duckdb_table_function_add_parameter(tf, t_i32);
    duckdb_table_function_add_named_parameter(tf, "bbox", t_dbl_list);
    duckdb_table_function_add_named_parameter(tf, "compact", t_bool);
    duckdb_table_function_supports_projection_pushdown(tf, true);

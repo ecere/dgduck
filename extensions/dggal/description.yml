@@ -215,7 +215,7 @@ docs:
 
     | Function | Parameters & Return Type | Description |
     | :--- | :--- | :--- |
-    | `dggal_zones` | `(dggrs VARCHAR[, level INTEGER, bbox DOUBLE[], compact BOOLEAN]) -> TABLE(zone_id UBIGINT, zid_text VARCHAR, level INTEGER, edge_count INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE)` | Table function streaming zones of `dggrs` at `level` (default `0`), optionally filtered by WGS84 `bbox := [min_lat, min_lon, max_lat, max_lon]` and compacted with `compact := true`. |
+    | `dggal_zones` | `(dggrs VARCHAR, level INTEGER[, bbox DOUBLE[], compact BOOLEAN]) -> TABLE(zone_id UBIGINT, zid_text VARCHAR, level INTEGER, edge_count INTEGER, lat DOUBLE, lon DOUBLE, x DOUBLE, y DOUBLE)` | Table function streaming zones of `dggrs` at `level`, optionally filtered by WGS84 `bbox := [min_lat, min_lon, max_lat, max_lon]` and compacted with `compact := true` (default `false`). |
     | `dggal_list_zones` | `(dggrs VARCHAR, level INTEGER[, bbox DOUBLE[]]) -> UBIGINT[]` | All global zones at `level`, or zones intersecting the optional WGS84 bounding box `[min_lat, min_lon, max_lat, max_lon]`. |
 
     For full documentation and examples, see the [dgduck repository](https://github.com/ecere/dgduck).

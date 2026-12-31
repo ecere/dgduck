@@ -86,6 +86,106 @@ static void FnGetZoneWGS84Extent(duckdb_function_info info, duckdb_data_chunk in
    }
 }
 
+static void WriteWKBHeader(uint8_t *wkb, uint32_t num_points) {
+   wkb[0] = 0x01; // Little-Endian (NDR)
+   uint32_t geom_type = 3; // wkbPolygon
+   uint32_t num_rings = 1;
+   memcpy(wkb + 1, &geom_type,  4);
+   memcpy(wkb + 5, &num_rings,  4);
+   memcpy(wkb + 9, &num_points, 4);
+}
+
+static void FnGetZoneWGS84WKB(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+   idx_t count = duckdb_data_chunk_get_size(input);
+   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
+   duckdb_vector_ensure_validity_writable(output);
+   uint64_t *valid = duckdb_vector_get_validity(output);
+
+   for (idx_t i = 0; i < count; i++) {
+      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
+      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
+      DGGRSZone zone = (DGGRSZone)z_v[i];
+      GeoPoint verts[6];
+      int nv = DGGRS_getZoneWGS84Vertices(d, zone, verts);
+      if (nv < 3) { duckdb_validity_set_row_invalid(valid, i); continue; }
+      uint n = (uint)nv;
+
+      GeoPoint centroid;
+      DGGRS_getZoneWGS84Centroid(d, zone, &centroid);
+      double clon = Angle_in_Degrees(centroid.lon);
+
+      double lons[6], lats[6];
+      for (uint j = 0; j < n; j++) {
+         double lon = Angle_in_Degrees(verts[j].lon);
+         while (lon - clon > 180.0) lon -= 360.0;
+         while (lon - clon < -180.0) lon += 360.0;
+         lons[j] = lon;
+         lats[j] = Angle_in_Degrees(verts[j].lat);
+      }
+
+      double area2 = 0.0;
+      for (uint j = 0; j < n; j++) {
+         uint k = (j + 1) % n;
+         area2 += lons[j] * lats[k] - lons[k] * lats[j];
+      }
+      bool reverse = area2 < 0.0;
+
+      uint8_t wkb[13 + 7 * 16];
+      WriteWKBHeader(wkb, n + 1);
+      size_t offset = 13;
+      for (uint step = 0; step < n; step++) {
+         uint j = reverse ? (n - 1 - step) : step;
+         double pt[2] = { lons[j], lats[j] };
+         memcpy(wkb + offset, pt, sizeof(pt));
+         offset += sizeof(pt);
+      }
+      uint first = reverse ? (n - 1) : 0;
+      double pt_close[2] = { lons[first], lats[first] };
+      memcpy(wkb + offset, pt_close, sizeof(pt_close));
+      offset += sizeof(pt_close);
+
+      duckdb_vector_assign_string_element_len(output, i, (const char *)wkb, offset);
+   }
+}
+
+static void FnGetZoneWGS84RefinedWKB(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+   idx_t count = duckdb_data_chunk_get_size(input);
+   idx_t ncols = duckdb_data_chunk_get_column_count(input);
+   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
+   int32_t *ref_v = ncols >= 3 ? (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2)) : NULL;
+   duckdb_vector_ensure_validity_writable(output);
+   uint64_t *valid = duckdb_vector_get_validity(output);
+
+   for (idx_t i = 0; i < count; i++) {
+      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
+      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
+      Array arr = DGGRS_getZoneRefinedWGS84Vertices(d, (DGGRSZone)z_v[i], ref_v ? ref_v[i] : 0);
+      if (!arr) { duckdb_validity_set_row_invalid(valid, i); continue; }
+      uint n = Array_get_size(arr);
+      const GeoPoint *pts = (const GeoPoint *)IPTR(arr, Array)->array;
+      if (n < 3) { deletei(arr); duckdb_validity_set_row_invalid(valid, i); continue; }
+
+      size_t cap = 13 + (size_t)(n + 1) * 16;
+      uint8_t *wkb = (uint8_t *)malloc(cap);
+      WriteWKBHeader(wkb, n + 1);
+      size_t offset = 13;
+      for (uint j = 0; j < n; j++) {
+         double pt[2] = { Angle_in_Degrees(pts[j].lon), Angle_in_Degrees(pts[j].lat) };
+         memcpy(wkb + offset, pt, sizeof(pt));
+         offset += sizeof(pt);
+      }
+      double pt_close[2] = { Angle_in_Degrees(pts[0].lon), Angle_in_Degrees(pts[0].lat) };
+      memcpy(wkb + offset, pt_close, sizeof(pt_close));
+      offset += sizeof(pt_close);
+
+      duckdb_vector_assign_string_element_len(output, i, (const char *)wkb, offset);
+      free(wkb);
+      deletei(arr);
+   }
+}
+
 static void FnGetZoneWGS84WKT(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
    duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
@@ -663,6 +763,15 @@ void RegisterDggalGeomFunctions(duckdb_connection connection) {
    dggal_reg_fns(connection, "dggal_get_zone_wgs84_refined_wkt",
       (duckdb_logical_type *[]){(duckdb_logical_type[]){t_str, t_u64, NULL}, (duckdb_logical_type[]){t_str, t_u64, t_int, NULL}, NULL},
       t_str, FnGetZoneWGS84RefinedWKT);
+
+   duckdb_logical_type t_blob = duckdb_create_logical_type(DUCKDB_TYPE_BLOB);
+   dggal_reg_fn(connection, "dggal_get_zone_wgs84_wkb",
+      (duckdb_logical_type[]){t_str, t_u64}, 2,
+      t_blob, FnGetZoneWGS84WKB);
+   dggal_reg_fns(connection, "dggal_get_zone_wgs84_refined_wkb",
+      (duckdb_logical_type *[]){(duckdb_logical_type[]){t_str, t_u64, NULL}, (duckdb_logical_type[]){t_str, t_u64, t_int, NULL}, NULL},
+      t_blob, FnGetZoneWGS84RefinedWKB);
+   duckdb_destroy_logical_type(&t_blob);
 
    dggal_reg_fn(connection, "dggal_get_refinement_ratio", (duckdb_logical_type[]){t_str}, 1, t_int, FnGetRefinementRatio);
    dggal_reg_fn(connection, "dggal_get_max_dggrs_zone_level", (duckdb_logical_type[]){t_str}, 1, t_int, FnGetMaxDGGRSZoneLevel);

@@ -502,6 +502,12 @@ Pass any of these 19 exact identifiers as the `dggrs` argument:
 | **`dggal_get_zone_wgs84_refined_wkt`** |
 |    WGS84 `POLYGON` Well-Known Text (WKT) geometry of `zone` (`lon lat` axis order) from its refined boundary vertices (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
 |    `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) → VARCHAR` |
+| **`dggal_get_zone_wgs84_wkb`** |
+|    WGS84 `POLYGON` Well-Known Binary (WKB) geometry of `zone` (`lon lat` axis order, little-endian) from its primary boundary vertices, with centroid-centered longitude wrapping and counter-clockwise exterior ring winding. |
+|    `(dggrs VARCHAR, zone UBIGINT) → BLOB` |
+| **`dggal_get_zone_wgs84_refined_wkb`** |
+|    WGS84 `POLYGON` Well-Known Binary (WKB) geometry of `zone` (`lon lat` axis order, little-endian) from its refined boundary vertices (`edge_refinement` is optional and defaults to `0` for automatic refinement; behavior for non-zero values is undefined, so omit or pass `0`). |
+|    `(dggrs VARCHAR, zone UBIGINT[, edge_refinement INTEGER]) → BLOB` |
 
 ### Zone Lookup & Extent Listing
 

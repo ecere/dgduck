@@ -4,21 +4,20 @@
 
 DUCKDB_EXTENSION_EXTERN
 
-DGGRS dggal_get_cached_dggrs(const char *name, idx_t len);
+DGGRS dggal_resolve_chunk_dggrs(duckdb_function_info info, duckdb_data_chunk input, idx_t col_idx, idx_t count);
 
 void dggal_reg_fn(duckdb_connection con, const char *name, duckdb_logical_type *params, idx_t n_params, duckdb_logical_type ret, duckdb_scalar_function_t cb);
 
 #define ZONE_TO_ZONE_FN(fn_name, dggal_call) \
 static void fn_name(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) { \
    idx_t count = duckdb_data_chunk_get_size(input); \
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0)); \
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count); \
+   if (!d) return; \
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1)); \
    uint64_t *out = (uint64_t *)duckdb_vector_get_data(output); \
    duckdb_vector_ensure_validity_writable(output); \
    uint64_t *valid = duckdb_vector_get_validity(output); \
    for (idx_t i = 0; i < count; i++) { \
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i])); \
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; } \
       DGGRSZone r = dggal_call(d, (DGGRSZone)z_v[i]); \
       if (r == nullZone) duckdb_validity_set_row_invalid(valid, i); \
       else out[i] = (uint64_t)r; \
@@ -30,15 +29,14 @@ ZONE_TO_ZONE_FN(FnGetZoneCentroidChild, DGGRS_getZoneCentroidChild)
 
 static void FnGetFirstSubZone(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    int32_t *depth_v = (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2));
    uint64_t *out = (uint64_t *)duckdb_vector_get_data(output);
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       DGGRSZone r = DGGRS_getFirstSubZone(d, (DGGRSZone)z_v[i], depth_v[i]);
       if (r == nullZone) duckdb_validity_set_row_invalid(valid, i);
       else out[i] = (uint64_t)r;
@@ -47,7 +45,8 @@ static void FnGetFirstSubZone(duckdb_function_info info, duckdb_data_chunk input
 
 static void FnGetSubZoneAtIndex(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    int32_t *depth_v = (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2));
    int64_t *idx_v = (int64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 3));
@@ -55,8 +54,6 @@ static void FnGetSubZoneAtIndex(duckdb_function_info info, duckdb_data_chunk inp
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       DGGRSZone r = DGGRS_getSubZoneAtIndex(d, (DGGRSZone)z_v[i], depth_v[i], idx_v[i]);
       if (r == nullZone) duckdb_validity_set_row_invalid(valid, i);
       else out[i] = (uint64_t)r;
@@ -65,15 +62,12 @@ static void FnGetSubZoneAtIndex(duckdb_function_info info, duckdb_data_chunk inp
 
 static void FnGetSubZoneIndex(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *p_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    uint64_t *s_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2));
    int64_t *out = (int64_t *)duckdb_vector_get_data(output);
-   duckdb_vector_ensure_validity_writable(output);
-   uint64_t *valid = duckdb_vector_get_validity(output);
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       out[i] = DGGRS_getSubZoneIndex(d, (DGGRSZone)p_v[i], (DGGRSZone)s_v[i]);
    }
 }
@@ -81,15 +75,12 @@ static void FnGetSubZoneIndex(duckdb_function_info info, duckdb_data_chunk input
 #define REL_BOOL_FN(fn_name, dggal_call) \
 static void fn_name(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) { \
    idx_t count = duckdb_data_chunk_get_size(input); \
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0)); \
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count); \
+   if (!d) return; \
    uint64_t *a_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1)); \
    uint64_t *b_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2)); \
    uint8_t *out = (uint8_t *)duckdb_vector_get_data(output); \
-   duckdb_vector_ensure_validity_writable(output); \
-   uint64_t *valid = duckdb_vector_get_validity(output); \
    for (idx_t i = 0; i < count; i++) { \
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i])); \
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; } \
       out[i] = dggal_call(d, (DGGRSZone)a_v[i], (DGGRSZone)b_v[i]) ? 1 : 0; \
    } \
 }
@@ -106,16 +97,13 @@ REL_BOOL_FN(FnZoneHasSubZone, DGGRS_zoneHasSubZone)
 #define REL_DEPTH_BOOL_FN(fn_name, dggal_call) \
 static void fn_name(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) { \
    idx_t count = duckdb_data_chunk_get_size(input); \
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0)); \
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count); \
+   if (!d) return; \
    uint64_t *a_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1)); \
    uint64_t *b_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2)); \
    int32_t *md_v = (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 3)); \
    uint8_t *out = (uint8_t *)duckdb_vector_get_data(output); \
-   duckdb_vector_ensure_validity_writable(output); \
-   uint64_t *valid = duckdb_vector_get_validity(output); \
    for (idx_t i = 0; i < count; i++) { \
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i])); \
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; } \
       out[i] = dggal_call(d, (DGGRSZone)a_v[i], (DGGRSZone)b_v[i], md_v[i]) ? 1 : 0; \
    } \
 }
@@ -125,15 +113,14 @@ REL_DEPTH_BOOL_FN(FnIsZoneDescendantOf, DGGRS_isZoneDescendantOf)
 
 static void FnGetZonePrimaryParent(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    uint64_t *out = (uint64_t *)duckdb_vector_get_data(output);
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       DGGRSZone p = DGGRS_getZonePrimaryParent(d, (DGGRSZone)z_v[i]);
       if (p == nullZone) { duckdb_validity_set_row_invalid(valid, i); continue; }
       out[i] = (uint64_t)p;

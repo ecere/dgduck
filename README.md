@@ -368,11 +368,9 @@ Pass any of these 19 exact identifiers as the `dggrs` argument:
 |    Immediate child zones of `zone` at `level + 1`. |
 |    `(dggrs VARCHAR, zone UBIGINT) → UBIGINT[]` |
 | **`dggal_get_zone_neighbors`** |
-|    Neighboring zones adjacent to `zone` at the same refinement level. |
+|    Neighboring zones adjacent to `zone` at the same refinement level (optionally including direction/adjacency type codes). |
 |    `(dggrs VARCHAR, zone UBIGINT) → UBIGINT[]` |
-| **`dggal_get_zone_neighbor_types`** |
-|    Neighbor direction/adjacency type codes corresponding to `dggal_get_zone_neighbors`. |
-|    `(dggrs VARCHAR, zone UBIGINT) → INTEGER[]` |
+|    `(dggrs VARCHAR, zone UBIGINT, typed BOOLEAN) → STRUCT(zone UBIGINT, type INTEGER)[]` |
 | **`dggal_get_zone_primary_parent`** |
 |    Primary parent zone of `zone` (or `NULL` at level 0). |
 |    `(dggrs VARCHAR, zone UBIGINT) → UBIGINT` |

@@ -9,6 +9,7 @@
 DUCKDB_EXTENSION_EXTERN
 
 DGGRS dggal_get_cached_dggrs(const char *name, idx_t len);
+DGGRS dggal_resolve_chunk_dggrs(duckdb_function_info info, duckdb_data_chunk input, idx_t col_idx, idx_t count);
 
 void dggal_reg_fn(duckdb_connection con, const char *name, duckdb_logical_type *params, idx_t n_params, duckdb_logical_type ret, duckdb_scalar_function_t cb);
 void dggal_reg_fns(duckdb_connection con, const char *name, duckdb_logical_type **overloads, duckdb_logical_type ret, duckdb_scalar_function_t cb);
@@ -26,16 +27,13 @@ static void FnCRS(duckdb_function_info info, duckdb_data_chunk input, duckdb_vec
 
 static void FnGetZoneWGS84Centroid(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    double *lat_out = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 0));
    double *lon_out = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 1));
-   duckdb_vector_ensure_validity_writable(output);
-   uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       GeoPoint pt = { 0 };
       DGGRS_getZoneWGS84Centroid(d, (DGGRSZone)z_v[i], &pt);
       lat_out[i] = Angle_in_Degrees(pt.lat);
@@ -45,17 +43,14 @@ static void FnGetZoneWGS84Centroid(duckdb_function_info info, duckdb_data_chunk 
 
 static void FnGetZoneCRSCentroid(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    uint64_t *crs_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2));
    double *x_out = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 0));
    double *y_out = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 1));
-   duckdb_vector_ensure_validity_writable(output);
-   uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       Pointd pt = { 0 };
       DGGRS_getZoneCRSCentroid(d, (DGGRSZone)z_v[i], (CRS)crs_v[i], &pt);
       x_out[i] = pt.x;
@@ -65,18 +60,15 @@ static void FnGetZoneCRSCentroid(duckdb_function_info info, duckdb_data_chunk in
 
 static void FnGetZoneWGS84Extent(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    double *min_lat = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 0));
    double *min_lon = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 1));
    double *max_lat = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 2));
    double *max_lon = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 3));
-   duckdb_vector_ensure_validity_writable(output);
-   uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       GeoExtent ext = { 0 };
       DGGRS_getZoneWGS84Extent(d, (DGGRSZone)z_v[i], &ext);
       min_lat[i] = Angle_in_Degrees(ext.ll.lat);
@@ -97,14 +89,13 @@ static void WriteWKBHeader(uint8_t *wkb, uint32_t num_points) {
 
 static void FnGetZoneWGS84WKB(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       DGGRSZone zone = (DGGRSZone)z_v[i];
       GeoPoint verts[6];
       int nv = DGGRS_getZoneWGS84Vertices(d, zone, verts);
@@ -152,15 +143,14 @@ static void FnGetZoneWGS84WKB(duckdb_function_info info, duckdb_data_chunk input
 static void FnGetZoneWGS84RefinedWKB(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
    idx_t ncols = duckdb_data_chunk_get_column_count(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    int32_t *ref_v = ncols >= 3 ? (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2)) : NULL;
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       Array arr = DGGRS_getZoneRefinedWGS84Vertices(d, (DGGRSZone)z_v[i], ref_v ? ref_v[i] : 0);
       if (!arr) { duckdb_validity_set_row_invalid(valid, i); continue; }
       uint n = Array_get_size(arr);
@@ -188,14 +178,13 @@ static void FnGetZoneWGS84RefinedWKB(duckdb_function_info info, duckdb_data_chun
 
 static void FnGetZoneWGS84WKT(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       DGGRSZone zone = (DGGRSZone)z_v[i];
       GeoPoint verts[6];
       int nv = DGGRS_getZoneWGS84Vertices(d, zone, verts);
@@ -239,15 +228,14 @@ static void FnGetZoneWGS84WKT(duckdb_function_info info, duckdb_data_chunk input
 static void FnGetZoneWGS84RefinedWKT(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
    idx_t ncols = duckdb_data_chunk_get_column_count(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    int32_t *ref_v = ncols >= 3 ? (int32_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2)) : NULL;
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       Array arr = DGGRS_getZoneRefinedWGS84Vertices(d, (DGGRSZone)z_v[i], ref_v ? ref_v[i] : 0);
       if (!arr) { duckdb_validity_set_row_invalid(valid, i); continue; }
       uint n = Array_get_size(arr);
@@ -393,13 +381,12 @@ static void FnGetLevelFromScaleDenominator(duckdb_function_info info, duckdb_dat
 static void FnGetZoneWGS84Vertices(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output)
 {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_vector v_dggrs = duckdb_data_chunk_get_vector(input, 0);
-   duckdb_vector v_zone  = duckdb_data_chunk_get_vector(input, 1);
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if(!d) return;
 
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(v_dggrs);
+   duckdb_vector v_zone = duckdb_data_chunk_get_vector(input, 1);
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(v_zone);
-   uint64_t *m_dggrs = duckdb_vector_get_validity(v_dggrs);
-   uint64_t *m_zone  = duckdb_vector_get_validity(v_zone);
+   uint64_t *m_zone = duckdb_vector_get_validity(v_zone);
 
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
@@ -412,17 +399,7 @@ static void FnGetZoneWGS84Vertices(duckdb_function_info info, duckdb_data_chunk 
 
    for(idx_t i = 0; i < count; i++)
    {
-      if((m_dggrs && !duckdb_validity_row_is_valid(m_dggrs, i)) ||
-         (m_zone  && !duckdb_validity_row_is_valid(m_zone, i)))
-      {
-         duckdb_validity_set_row_invalid(valid, i);
-         entries[i].offset = total_verts;
-         entries[i].length = 0;
-         continue;
-      }
-
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if(!d)
+      if(m_zone && !duckdb_validity_row_is_valid(m_zone, i))
       {
          duckdb_validity_set_row_invalid(valid, i);
          entries[i].offset = total_verts;
@@ -460,16 +437,16 @@ static void FnGetZoneWGS84RefinedVertices(duckdb_function_info info, duckdb_data
 {
    idx_t count = duckdb_data_chunk_get_size(input);
    idx_t ncols = duckdb_data_chunk_get_column_count(input);
-   duckdb_vector v_dggrs = duckdb_data_chunk_get_vector(input, 0);
-   duckdb_vector v_zone  = duckdb_data_chunk_get_vector(input, 1);
-   duckdb_vector v_ref   = ncols >= 3 ? duckdb_data_chunk_get_vector(input, 2) : NULL;
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if(!d) return;
 
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(v_dggrs);
+   duckdb_vector v_zone = duckdb_data_chunk_get_vector(input, 1);
+   duckdb_vector v_ref  = ncols >= 3 ? duckdb_data_chunk_get_vector(input, 2) : NULL;
+
    uint64_t *z_v   = (uint64_t *)duckdb_vector_get_data(v_zone);
    int32_t  *ref_v = v_ref ? (int32_t *)duckdb_vector_get_data(v_ref) : NULL;
-   uint64_t *m_dggrs = duckdb_vector_get_validity(v_dggrs);
-   uint64_t *m_zone  = duckdb_vector_get_validity(v_zone);
-   uint64_t *m_ref   = v_ref ? duckdb_vector_get_validity(v_ref) : NULL;
+   uint64_t *m_zone = duckdb_vector_get_validity(v_zone);
+   uint64_t *m_ref  = v_ref ? duckdb_vector_get_validity(v_ref) : NULL;
 
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
@@ -482,18 +459,8 @@ static void FnGetZoneWGS84RefinedVertices(duckdb_function_info info, duckdb_data
 
    for(idx_t i = 0; i < count; i++)
    {
-      if((m_dggrs && !duckdb_validity_row_is_valid(m_dggrs, i)) ||
-         (m_zone  && !duckdb_validity_row_is_valid(m_zone, i)) ||
-         (m_ref   && !duckdb_validity_row_is_valid(m_ref, i)))
-      {
-         duckdb_validity_set_row_invalid(valid, i);
-         entries[i].offset = total_verts;
-         entries[i].length = 0;
-         continue;
-      }
-
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if(!d)
+      if((m_zone && !duckdb_validity_row_is_valid(m_zone, i)) ||
+         (m_ref  && !duckdb_validity_row_is_valid(m_ref, i)))
       {
          duckdb_validity_set_row_invalid(valid, i);
          entries[i].offset = total_verts;
@@ -540,16 +507,16 @@ static void FnGetZoneWGS84RefinedVertices(duckdb_function_info info, duckdb_data
 static void FnGetZoneCRSVertices(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output)
 {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_vector v_dggrs = duckdb_data_chunk_get_vector(input, 0);
-   duckdb_vector v_zone  = duckdb_data_chunk_get_vector(input, 1);
-   duckdb_vector v_crs   = duckdb_data_chunk_get_vector(input, 2);
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if(!d) return;
 
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(v_dggrs);
+   duckdb_vector v_zone = duckdb_data_chunk_get_vector(input, 1);
+   duckdb_vector v_crs  = duckdb_data_chunk_get_vector(input, 2);
+
    uint64_t *z_v   = (uint64_t *)duckdb_vector_get_data(v_zone);
    uint64_t *crs_v = (uint64_t *)duckdb_vector_get_data(v_crs);
-   uint64_t *m_dggrs = duckdb_vector_get_validity(v_dggrs);
-   uint64_t *m_zone  = duckdb_vector_get_validity(v_zone);
-   uint64_t *m_crs   = duckdb_vector_get_validity(v_crs);
+   uint64_t *m_zone = duckdb_vector_get_validity(v_zone);
+   uint64_t *m_crs  = duckdb_vector_get_validity(v_crs);
 
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
@@ -562,18 +529,8 @@ static void FnGetZoneCRSVertices(duckdb_function_info info, duckdb_data_chunk in
 
    for(idx_t i = 0; i < count; i++)
    {
-      if((m_dggrs && !duckdb_validity_row_is_valid(m_dggrs, i)) ||
-         (m_zone  && !duckdb_validity_row_is_valid(m_zone, i)) ||
-         (m_crs   && !duckdb_validity_row_is_valid(m_crs, i)))
-      {
-         duckdb_validity_set_row_invalid(valid, i);
-         entries[i].offset = total_verts;
-         entries[i].length = 0;
-         continue;
-      }
-
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if(!d)
+      if((m_zone && !duckdb_validity_row_is_valid(m_zone, i)) ||
+         (m_crs  && !duckdb_validity_row_is_valid(m_crs, i)))
       {
          duckdb_validity_set_row_invalid(valid, i);
          entries[i].offset = total_verts;
@@ -611,19 +568,19 @@ static void FnGetZoneRefinedCRSVertices(duckdb_function_info info, duckdb_data_c
 {
    idx_t count = duckdb_data_chunk_get_size(input);
    idx_t ncols = duckdb_data_chunk_get_column_count(input);
-   duckdb_vector v_dggrs = duckdb_data_chunk_get_vector(input, 0);
-   duckdb_vector v_zone  = duckdb_data_chunk_get_vector(input, 1);
-   duckdb_vector v_crs   = duckdb_data_chunk_get_vector(input, 2);
-   duckdb_vector v_ref   = ncols >= 4 ? duckdb_data_chunk_get_vector(input, 3) : NULL;
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if(!d) return;
 
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(v_dggrs);
+   duckdb_vector v_zone = duckdb_data_chunk_get_vector(input, 1);
+   duckdb_vector v_crs  = duckdb_data_chunk_get_vector(input, 2);
+   duckdb_vector v_ref  = ncols >= 4 ? duckdb_data_chunk_get_vector(input, 3) : NULL;
+
    uint64_t *z_v   = (uint64_t *)duckdb_vector_get_data(v_zone);
    uint64_t *crs_v = (uint64_t *)duckdb_vector_get_data(v_crs);
    int32_t  *ref_v = v_ref ? (int32_t *)duckdb_vector_get_data(v_ref) : NULL;
-   uint64_t *m_dggrs = duckdb_vector_get_validity(v_dggrs);
-   uint64_t *m_zone  = duckdb_vector_get_validity(v_zone);
-   uint64_t *m_crs   = duckdb_vector_get_validity(v_crs);
-   uint64_t *m_ref   = v_ref ? duckdb_vector_get_validity(v_ref) : NULL;
+   uint64_t *m_zone = duckdb_vector_get_validity(v_zone);
+   uint64_t *m_crs  = duckdb_vector_get_validity(v_crs);
+   uint64_t *m_ref  = v_ref ? duckdb_vector_get_validity(v_ref) : NULL;
 
    duckdb_vector_ensure_validity_writable(output);
    uint64_t *valid = duckdb_vector_get_validity(output);
@@ -636,19 +593,9 @@ static void FnGetZoneRefinedCRSVertices(duckdb_function_info info, duckdb_data_c
 
    for(idx_t i = 0; i < count; i++)
    {
-      if((m_dggrs && !duckdb_validity_row_is_valid(m_dggrs, i)) ||
-         (m_zone  && !duckdb_validity_row_is_valid(m_zone, i)) ||
-         (m_crs   && !duckdb_validity_row_is_valid(m_crs, i)) ||
-         (m_ref   && !duckdb_validity_row_is_valid(m_ref, i)))
-      {
-         duckdb_validity_set_row_invalid(valid, i);
-         entries[i].offset = total_verts;
-         entries[i].length = 0;
-         continue;
-      }
-
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if(!d)
+      if((m_zone && !duckdb_validity_row_is_valid(m_zone, i)) ||
+         (m_crs  && !duckdb_validity_row_is_valid(m_crs, i)) ||
+         (m_ref  && !duckdb_validity_row_is_valid(m_ref, i)))
       {
          duckdb_validity_set_row_invalid(valid, i);
          entries[i].offset = total_verts;
@@ -690,19 +637,16 @@ static void FnGetZoneRefinedCRSVertices(duckdb_function_info info, duckdb_data_c
 
 static void FnGetZoneCRSExtent(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
    idx_t count = duckdb_data_chunk_get_size(input);
-   duckdb_string_t *dggrs_v = (duckdb_string_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 0));
+   DGGRS d = dggal_resolve_chunk_dggrs(info, input, 0, count);
+   if (!d) return;
    uint64_t *z_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 1));
    uint64_t *crs_v = (uint64_t *)duckdb_vector_get_data(duckdb_data_chunk_get_vector(input, 2));
    double *min_x = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 0));
    double *min_y = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 1));
    double *max_x = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 2));
    double *max_y = (double *)duckdb_vector_get_data(duckdb_struct_vector_get_child(output, 3));
-   duckdb_vector_ensure_validity_writable(output);
-   uint64_t *valid = duckdb_vector_get_validity(output);
 
    for (idx_t i = 0; i < count; i++) {
-      DGGRS d = dggal_get_cached_dggrs(duckdb_string_t_data(&dggrs_v[i]), duckdb_string_t_length(dggrs_v[i]));
-      if (!d) { duckdb_validity_set_row_invalid(valid, i); continue; }
       CRSExtent ext = { 0 };
       DGGRS_getZoneCRSExtent(d, (DGGRSZone)z_v[i], (CRS)crs_v[i], &ext);
       min_x[i] = ext.tl.x;

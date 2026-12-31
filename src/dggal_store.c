@@ -3311,7 +3311,7 @@ static bool import_root_query(
       bool parameterized = has_sql_bind_params(bdata->source_sql);
       bool uses_bbox_x = parameterized &&
          (strstr(bdata->source_sql, "$xmin") != NULL || strstr(bdata->source_sql, "$xmax") != NULL);
-      bool split_am = uses_bbox_x && xmin > xmax && strcasestr(bdata->source_sql, "dggal_store_read") == NULL;
+      bool split_am = uses_bbox_x && xmin > xmax && searchString(bdata->source_sql, 0, "dggal_store_read", false, false) == NULL;
       int n_passes = split_am ? 2 : 1;
       double pass_xmin[2] = { xmin, -180.0 };
       double pass_xmax[2] = { split_am ? 180.0 : xmax, xmax };

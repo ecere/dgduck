@@ -23,7 +23,8 @@ docs:
        dggal_get_zone_text_id('ISEA3H', zone_id) AS zid_text,
        dggal_get_zone_crs_centroid('ISEA3H', zone_id, 0) AS crs_centroid,
        dggal_get_zone_area('ISEA3H', zone_id) / 1e6 AS area_km2,
-       dggal_get_zone_wgs84_wkt('ISEA3H', zone_id) AS wkt;
+       dggal_get_zone_wgs84_wkt('ISEA3H', zone_id) AS wkt,
+       dggal_get_zone_wgs84_refined_wkt('ISEA3H', zone_id) AS refined_wkt;
 
     -- Enumerate sub-zones with deterministic sub_idx, WGS84 & 5x6 CRS coordinates, parents, children, and neighbors
     SELECT

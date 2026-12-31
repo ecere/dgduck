@@ -24,3 +24,11 @@ FROM dggal_store_import(
     JOIN dggal_store_read(''gebco'', level := 13, bbox := [$ymin, $xmin, $ymax, $xmax]) g
       ON g.zone_id = dggal_get_zone_from_crs_point(src.info.dggrs, 13, 0, sz.x, sz.y)'
 );
+
+SELECT dggal_store_init('dst5', 'data', 'imp_ivea9r', NULL, NULL, NULL, NULL, NULL, NULL);
+
+SELECT 'imp_ivea9r' AS store,
+       COUNT(*) AS total_cells,
+       COUNT(Elevation) AS non_null_cells,
+       COUNT(*) - COUNT(Elevation) AS null_cells
+FROM dggal_store_read('dst5')

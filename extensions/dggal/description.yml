@@ -6,7 +6,7 @@ extension:
   build: cmake
   license: BSD-3-Clause
   maintainers:
-    - ecere
+    - jerstlouis
 
 repo:
   github: ecere/dgduck

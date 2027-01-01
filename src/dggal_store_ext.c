@@ -16,6 +16,7 @@ Class * class_Array_byte = null;
 Class * class_Array_double = null;
 Class * class_Array_uint64 = null;
 Class * class_HashMap_uint64_uint = null;
+Class * class_HashMap_uint64_uint64 = null;
 
 bool dggal_common_init(duckdb_connection connection);
 void RegisterDggalStoreFunctions(duckdb_connection connection);
@@ -134,6 +135,7 @@ DUCKDB_EXTENSION_ENTRYPOINT(duckdb_connection connection, duckdb_extension_info 
 	class_Map_String_Array_FieldValue = eC_findClass(g_mDGGSStore, "Map<String, Array<FieldValue>>");
 	class_Map_DGGRSZone_FieldValue = eC_findClass(g_mDGGSStore, "Map<DGGRSZone, FieldValue>");
    class_HashMap_uint64_uint = eC_findClass(g_mDGGSStore, "HashMap<uint64, uint>");
+   class_HashMap_uint64_uint64 = eC_findClass(g_mDGGSStore, "HashMap<uint64, uint64>");
 
 	RegisterDggalStoreFunctions(connection);
 

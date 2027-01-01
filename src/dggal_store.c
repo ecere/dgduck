@@ -2073,8 +2073,12 @@ typedef struct
    idx_t num_fields;
    char **field_names;
    ImportSourceMode mode;
+   DGGSDataStore src_store;
    DGGRS src_dggrs;
    int src_lvl;
+   int src_root_lvl;
+   int src_depth_idx;
+   bool direct_src_read;
 } StoreImportBindData;
 
 typedef struct
@@ -2111,6 +2115,16 @@ static double now_sec(void)
    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
 }
 */
+
+typedef struct
+{
+   DGGRSZone src_rz;
+   Array *field_arrays;
+   Array *field_validities;
+   uint *field_present;
+   HashMap idx_map;
+} SrcRootCacheEntry;
+
 typedef struct
 {
    DGGSDataStore store;
@@ -2131,6 +2145,10 @@ typedef struct
    bool started;
    bool counted;
    duckdb_prepared_statement stmt;
+
+   SrcRootCacheEntry src_cache[4];
+   Array src_raw_buf;
+   idx_t src_cache_fields;
    /*
    idx_t worker_num;
    idx_t local_slices;
@@ -2242,6 +2260,26 @@ static void destroy_import_local(void *ptr)
       free(l->batch_pkg_path);
       if (l->stmt) duckdb_destroy_prepare(&l->stmt);
       dggal_release_con(l->con);
+
+      deletei(l->src_raw_buf);
+      for (int c = 0; c < 4; c++)
+      {
+         if (l->src_cache[c].field_arrays)
+         {
+            for (idx_t f = 0; f < l->src_cache_fields; f++)
+               deletei(l->src_cache[c].field_arrays[f]);
+            free(l->src_cache[c].field_arrays);
+         }
+         if (l->src_cache[c].field_validities)
+         {
+            for (idx_t f = 0; f < l->src_cache_fields; f++)
+               deletei(l->src_cache[c].field_validities[f]);
+            free(l->src_cache[c].field_validities);
+         }
+         free(l->src_cache[c].field_present);
+         deletei(l->src_cache[c].idx_map);
+      }
+
       free(l);
    }
 }
@@ -3265,6 +3303,8 @@ static void StoreImportBind(duckdb_bind_info info)
    }
    deletei(bases_arr);
 
+   StoreImportBindData *bdata = (StoreImportBindData *)calloc(1, sizeof(StoreImportBindData));
+
    DGGRS src_dggrs = null;
    int src_lvl = 0;
    if (detected_mode == IMPORT_MODE_PROJ_CENTROID || detected_mode == IMPORT_MODE_WGS84_CENTROID)
@@ -3285,7 +3325,9 @@ static void StoreImportBind(duckdb_bind_info info)
          {
             struct CM(DGGSDataStore) *ss = IPTR(src_entry->store, DGGSDataStore);
             int max_src = get_store_max_level(ss);
+            int src_depth = get_store_depth(ss);
             double target_area = DGGRS_getRefZoneArea(s->dggrs, target_lvl);
+            bdata->src_store = src_entry->store;
             src_dggrs = ss->dggrs;
             src_lvl = DGGRS_getLevelFromRefZoneArea(src_dggrs, target_area);
             const char *lpos = searchString(rpos, 0, "level", false, false);
@@ -3296,12 +3338,25 @@ static void StoreImportBind(duckdb_bind_info info)
             }
             if (src_lvl > max_src) src_lvl = max_src;
             if (src_lvl < 0) src_lvl = 0;
+            bdata->src_root_lvl = src_lvl - src_depth;
+            if (bdata->src_root_lvl < 0) bdata->src_root_lvl = 0;
+            bdata->src_depth_idx = src_lvl - bdata->src_root_lvl;
+            if (bdata->src_depth_idx < 0) bdata->src_depth_idx = 0;
+
+            bdata->direct_src_read =
+               searchString(source_sql, 0, "WHERE", false, true) == NULL &&
+               searchString(source_sql, 0, "JOIN", false, true) == NULL &&
+               searchString(source_sql, 0, "GROUP", false, true) == NULL &&
+               searchString(source_sql, 0, "HAVING", false, true) == NULL &&
+               searchString(source_sql, 0, "UNION", false, true) == NULL &&
+               searchString(source_sql, 0, "WITH", false, true) == NULL &&
+               searchString(source_sql, 0, "bbox", false, true) == NULL &&
+               strchr(source_sql, '+') == NULL && strchr(source_sql, '-') == NULL &&
+               strchr(source_sql, '/') == NULL && strchr(source_sql, '(') == rpos + 16;
          }
       }
    }
 
-
-   StoreImportBindData *bdata = (StoreImportBindData *)calloc(1, sizeof(StoreImportBindData));
    bdata->store = st;
    bdata->root_path = strdup(entry->root_path);
    bdata->col_name = strdup(entry->col_name);
@@ -3323,9 +3378,9 @@ static void StoreImportBind(duckdb_bind_info info)
 
 #ifdef _DEBUG
    fprintf(stderr,
-      "[dggal_store_import bind] mode=%d target_lvl=%d root_lvl=%d depth_idx=%d src_dggrs=%s src_lvl=%d fields=%llu\n",
+      "[dggal_store_import bind] mode=%d target_lvl=%d root_lvl=%d depth_idx=%d src_dggrs=%s src_lvl=%d direct=%d fields=%llu\n",
       (int)detected_mode, target_lvl, root_lvl, depth_idx,
-      src_dggrs ? src_dggrs->_class->name : "none", src_lvl, (unsigned long long)nf
+      src_dggrs ? src_dggrs->_class->name : "none", src_lvl, (int)bdata->direct_src_read, (unsigned long long)nf
    );
 #endif
 
@@ -3981,6 +4036,238 @@ static bool import_root_zone_from_rows(
    return result;
 }
 
+static SrcRootCacheEntry *src_cache_get_or_load(
+   StoreImportBindData *bdata, StoreImportLocalData *ldata, DGGRSZone srz
+)
+{
+   SrcRootCacheEntry *entry = NULL;
+
+   if (!ldata->src_raw_buf)
+   {
+      ldata->src_raw_buf = newi(Array, byte);
+      ldata->src_cache_fields = bdata->num_fields;
+   }
+
+   int slot = -1;
+   for (int c = 0; c < 4; c++)
+   {
+      if (ldata->src_cache[c].src_rz == srz && ldata->src_cache[c].idx_map != null)
+      {
+         slot = c;
+         break;
+      }
+   }
+
+   if (slot > 0)
+   {
+      SrcRootCacheEntry tmp = ldata->src_cache[slot];
+      for (int m = slot; m > 0; m--)
+         ldata->src_cache[m] = ldata->src_cache[m - 1];
+      ldata->src_cache[0] = tmp;
+      slot = 0;
+   }
+   else if (slot < 0)
+   {
+      if (ldata->src_cache[3].field_arrays)
+      {
+         for (idx_t f = 0; f < bdata->num_fields; f++)
+            deletei(ldata->src_cache[3].field_arrays[f]);
+         free(ldata->src_cache[3].field_arrays);
+      }
+      if (ldata->src_cache[3].field_validities)
+      {
+         for (idx_t f = 0; f < bdata->num_fields; f++)
+            deletei(ldata->src_cache[3].field_validities[f]);
+         free(ldata->src_cache[3].field_validities);
+      }
+      free(ldata->src_cache[3].field_present);
+      deletei(ldata->src_cache[3].idx_map);
+
+      for (int m = 3; m > 0; m--)
+         ldata->src_cache[m] = ldata->src_cache[m - 1];
+
+      memset(&ldata->src_cache[0], 0, sizeof(SrcRootCacheEntry));
+      ldata->src_cache[0].src_rz = srz;
+      ldata->src_cache[0].field_arrays = (Array *)calloc(bdata->num_fields, sizeof(Array));
+      ldata->src_cache[0].field_validities = (Array *)calloc(bdata->num_fields, sizeof(Array));
+      ldata->src_cache[0].field_present = (uint *)calloc(bdata->num_fields, sizeof(uint));
+      for (idx_t f = 0; f < bdata->num_fields; f++)
+      {
+         ldata->src_cache[0].field_arrays[f] = newi(Array, double);
+         ldata->src_cache[0].field_validities[f] = newi(Array, uint64);
+      }
+
+      String pkg = DGGSDataStore_compute_package_path_for_root_zone(bdata->src_store, srz, null);
+      bool found = false;
+      if (pkg)
+      {
+         PackageDB pdb = DGGSDataStore_openPackage(bdata->src_store, pkg, false);
+         if (pdb)
+         {
+            found = (bool)PackageDB_readZoneValues(
+               pdb, bdata->src_dggrs, srz, ldata->src_raw_buf, bdata->src_depth_idx,
+               (int)bdata->num_fields, (const char **)bdata->field_names,
+               ldata->src_cache[0].field_arrays, ldata->src_cache[0].field_validities,
+               ldata->src_cache[0].field_present
+            );
+            deletei(pdb);
+         }
+         delete(pkg);
+      }
+
+      if (found)
+      {
+         Array s_subs = DGGRS_getSubZones(bdata->src_dggrs, srz, bdata->src_depth_idx);
+         const DGGRSZone *ss_ptr = s_subs ? (const DGGRSZone *)IPTR(s_subs, Array)->array : null;
+         idx_t ss_cnt = s_subs ? (idx_t)Array_get_size(s_subs) : 0;
+         if (ss_ptr && ss_cnt > 0)
+         {
+            HashMap imap = newi(HashMap, uint64, uint);
+            HashMapIterator it = { imap };
+            for (idx_t k = 0; k < ss_cnt; k++)
+            {
+               Iterator_index((Iterator *)&it, TAui64((uint64_t)ss_ptr[k]), true);
+               HashMapIterator_set_value(&it, TAui((uint)k));
+            }
+            ldata->src_cache[0].idx_map = imap;
+         }
+         deletei(s_subs);
+      }
+      slot = 0;
+   }
+
+   if (ldata->src_cache[slot].idx_map != null)
+      entry = &ldata->src_cache[slot];
+
+   return entry;
+}
+static bool import_root_zone_direct(
+   StoreImportBindData *bdata, StoreImportLocalData *ldata,
+   DGGRSZone rz, const char *zoneText, const char *dggrs_uri, idx_t n_sub
+)
+{
+   bool result = false;
+   struct CM(DGGSDataStore) *s = IPTR(bdata->store, DGGSDataStore);
+   GeoExtent rz_ext = { 0 };
+   DGGRS_getZoneWGS84Extent(s->dggrs, rz, &rz_ext);
+   Array sroots = DGGRS_listZones(bdata->src_dggrs, bdata->src_root_lvl, &rz_ext);
+   idx_t sr_cnt = sroots ? (idx_t)Array_get_size(sroots) : 0;
+   const DGGRSZone *sr_ptr = sr_cnt > 0 ? (const DGGRSZone *)IPTR(sroots, Array)->array : null;
+
+   if (sr_ptr && sr_cnt > 0)
+   {
+      SrcRootCacheEntry *hit_entries[16];
+      idx_t n_hits = 0;
+
+      for (idx_t r = 0; r < sr_cnt && n_hits < 16; r++)
+      {
+         SrcRootCacheEntry *ce = src_cache_get_or_load(bdata, ldata, sr_ptr[r]);
+         if (ce)
+            hit_entries[n_hits++] = ce;
+      }
+
+      if (n_hits > 0)
+      {
+         Array *dbl_arrays = (Array *)calloc(bdata->num_fields, sizeof(Array));
+         double **dbl_bufs = (double **)calloc(bdata->num_fields, sizeof(double *));
+         uint8_t **valid_flags = (uint8_t **)calloc(bdata->num_fields, sizeof(uint8_t *));
+         idx_t *valid_counts = (idx_t *)calloc(bdata->num_fields, sizeof(idx_t));
+
+         for (idx_t f = 0; f < bdata->num_fields; f++)
+         {
+            dbl_arrays[f] = newi(Array, double);
+            Array_set_size(dbl_arrays[f], (uint)n_sub);
+            dbl_bufs[f] = (double *)IPTR(dbl_arrays[f], Array)->array;
+            valid_flags[f] = (uint8_t *)calloc((size_t)n_sub, 1);
+         }
+
+         bool is_wgs84 = (bdata->mode == IMPORT_MODE_WGS84_CENTROID);
+         Array wgs_arr = is_wgs84 ? DGGRS_getSubZoneWGS84Centroids(s->dggrs, rz, bdata->depth_idx) : null;
+         Array crs_arr = !is_wgs84 ? DGGRS_getSubZoneCRSCentroids(s->dggrs, rz, 0, bdata->depth_idx) : null;
+         const GeoPoint *wpts = wgs_arr ? (const GeoPoint *)IPTR(wgs_arr, Array)->array : null;
+         const Pointd *cpts = crs_arr ? (const Pointd *)IPTR(crs_arr, Array)->array : null;
+         idx_t cnt = is_wgs84 ? (wgs_arr ? (idx_t)Array_get_size(wgs_arr) : 0) : (crs_arr ? (idx_t)Array_get_size(crs_arr) : 0);
+         if (cnt > n_sub) cnt = n_sub;
+
+         idx_t last_h = 0;
+         for (idx_t i = 0; i < cnt; i++)
+         {
+            DGGRSZone src_z = is_wgs84
+               ? DGGRS_getZoneFromWGS84Centroid(bdata->src_dggrs, bdata->src_lvl, &wpts[i])
+               : DGGRS_getZoneFromCRSCentroid(bdata->src_dggrs, bdata->src_lvl, (CRS)0, &cpts[i]);
+            if (src_z != nullZone)
+            {
+               for (idx_t step = 0; step < n_hits; step++)
+               {
+                  idx_t h = (last_h + step) % n_hits;
+                  SrcRootCacheEntry *ce = hit_entries[h];
+                  HashMapIterator it = { ce->idx_map };
+                  if (Iterator_index((Iterator *)&it, TAui64((uint64_t)src_z), false))
+                  {
+                     idx_t sidx = (idx_t)uiTA(HashMapIterator_get_value(&it));
+                     last_h = h;
+                     for (idx_t f = 0; f < bdata->num_fields; f++)
+                     {
+                        if (ce->field_present[f] && ce->field_arrays[f])
+                        {
+                           struct CM(Array) *farr = IPTR(ce->field_arrays[f], Array);
+                           struct CM(Array) *varr = ce->field_validities[f] ? IPTR(ce->field_validities[f], Array) : null;
+                           uint word = (uint)(sidx >> 6);
+                           bool is_v = (sidx < (idx_t)farr->count) &&
+                              (!varr || word >= varr->count || (((const uint64_t *)varr->array)[word] & (1ULL << (sidx & 63))));
+                           if (is_v)
+                           {
+                              dbl_bufs[f][i] = ((const double *)farr->array)[sidx];
+                              if (!valid_flags[f][i])
+                              {
+                                 valid_flags[f][i] = 1;
+                                 valid_counts[f]++;
+                              }
+                           }
+                        }
+                     }
+                     break;
+                  }
+               }
+            }
+         }
+
+         deletei(wgs_arr);
+         deletei(crs_arr);
+
+         if (bdata->has_bbox)
+            clip_import_subzones_to_bbox(s->dggrs, rz, bdata->depth_idx, n_sub, bdata->clip_bbox, bdata->num_fields, valid_flags, valid_counts);
+
+         idx_t max_valid = 0;
+         for (idx_t f = 0; f < bdata->num_fields; f++)
+         {
+            if (valid_counts[f] > 0) result = true;
+            if (valid_counts[f] > max_valid) max_valid = valid_counts[f];
+         }
+
+         if (result)
+         {
+            Map fieldsMap = build_import_fields_map(bdata, n_sub, dbl_arrays, dbl_bufs, valid_flags, valid_counts);
+            serialize_and_queue_root_zone_packet(bdata, ldata, rz, zoneText, dggrs_uri, fieldsMap, NULL, 0, max_valid);
+         }
+         else
+         {
+            for (idx_t f = 0; f < bdata->num_fields; f++)
+               deletei(dbl_arrays[f]);
+         }
+
+         for (idx_t f = 0; f < bdata->num_fields; f++)
+            free(valid_flags[f]);
+         free(valid_flags);
+         free(dbl_arrays);
+         free(dbl_bufs);
+         free(valid_counts);
+      }
+   }
+
+   deletei(sroots);
+   return result;
+}
 static bool import_root_query(
    StoreImportBindData *bdata, StoreImportGlobalData *gdata, StoreImportLocalData *ldata,
    DGGRSZone rz, const char *dggrs_uri
@@ -3994,70 +4281,77 @@ static bool import_root_query(
    if (n_sub > 0 && resolve_root_query_bbox(bdata, s->dggrs, rz, &xmin, &ymin, &xmax, &ymax))
    {
       char zoneText[256];
-      bool parameterized = has_sql_bind_params(bdata->source_sql);
-      bool uses_bbox_x = parameterized &&
-         (strstr(bdata->source_sql, "$xmin") != NULL || strstr(bdata->source_sql, "$xmax") != NULL);
-      bool split_am = uses_bbox_x && xmin > xmax && searchString(bdata->source_sql, 0, "dggal_store_read", false, false) == NULL;
-      int n_passes = split_am ? 2 : 1;
-      double pass_xmin[2] = { xmin, -180.0 };
-      double pass_xmax[2] = { split_am ? 180.0 : xmax, xmax };
-      duckdb_prepared_statement stmt = NULL;
-
       DGGRS_getZoneTextID(s->dggrs, rz, zoneText);
 
-      if (prepare_root_query_statement(bdata, gdata, ldata, s->dggrs, rz, n_sub, &parameterized, &stmt))
+      if (bdata->direct_src_read && bdata->src_store && bdata->src_dggrs)
       {
-         bool handled = false;
-         duckdb_result first_res;
-         duckdb_result *first_res_ptr = NULL;
-         duckdb_data_chunk first_chunk = NULL;
+         result = import_root_zone_direct(bdata, ldata, rz, zoneText, dggrs_uri, n_sub);
+      }
+      else
+      {
+         bool parameterized = has_sql_bind_params(bdata->source_sql);
+         bool uses_bbox_x = parameterized &&
+            (strstr(bdata->source_sql, "$xmin") != NULL || strstr(bdata->source_sql, "$xmax") != NULL);
+         bool split_am = uses_bbox_x && xmin > xmax && searchString(bdata->source_sql, 0, "dggal_store_read", false, false) == NULL;
+         int n_passes = split_am ? 2 : 1;
+         double pass_xmin[2] = { xmin, -180.0 };
+         double pass_xmax[2] = { split_am ? 180.0 : xmax, xmax };
+         duckdb_prepared_statement stmt = NULL;
 
-         if (n_passes == 1)
+         if (prepare_root_query_statement(bdata, gdata, ldata, s->dggrs, rz, n_sub, &parameterized, &stmt))
          {
-            if (parameterized)
-            {
-               bind_import_std_params(
-                  stmt, s->dggrs, rz, zoneText, (int32_t)bdata->depth_idx,
-                  pass_xmin[0], ymin, pass_xmax[0], ymax, false
-               );
-            }
+            bool handled = false;
+            duckdb_result first_res;
+            duckdb_result *first_res_ptr = NULL;
+            duckdb_data_chunk first_chunk = NULL;
 
-            if (duckdb_execute_prepared(stmt, &first_res) == DuckDBError)
+            if (n_passes == 1)
             {
-               record_import_error(gdata, &first_res, "Import query execution failed");
-               duckdb_destroy_result(&first_res);
-               handled = true;
-            }
-            else
-            {
-               first_chunk = duckdb_fetch_chunk(first_res);
-               if (first_chunk && duckdb_data_chunk_get_size(first_chunk) == 1 && chunk_has_list_column(&first_res, first_chunk))
+               if (parameterized)
                {
-                  result = import_root_zone_from_list_chunk(
-                     bdata, ldata, rz, zoneText, dggrs_uri, n_sub, &first_res, first_chunk
+                  bind_import_std_params(
+                     stmt, s->dggrs, rz, zoneText, (int32_t)bdata->depth_idx,
+                     pass_xmin[0], ymin, pass_xmax[0], ymax, false
                   );
-                  duckdb_destroy_data_chunk(&first_chunk);
+               }
+
+               if (duckdb_execute_prepared(stmt, &first_res) == DuckDBError)
+               {
+                  record_import_error(gdata, &first_res, "Import query execution failed");
                   duckdb_destroy_result(&first_res);
                   handled = true;
                }
                else
                {
-                  first_res_ptr = &first_res;
+                  first_chunk = duckdb_fetch_chunk(first_res);
+                  if (first_chunk && duckdb_data_chunk_get_size(first_chunk) == 1 && chunk_has_list_column(&first_res, first_chunk))
+                  {
+                     result = import_root_zone_from_list_chunk(
+                        bdata, ldata, rz, zoneText, dggrs_uri, n_sub, &first_res, first_chunk
+                     );
+                     duckdb_destroy_data_chunk(&first_chunk);
+                     duckdb_destroy_result(&first_res);
+                     handled = true;
+                  }
+                  else
+                  {
+                     first_res_ptr = &first_res;
+                  }
                }
             }
-         }
 
-         if (!handled)
-         {
-            result = import_root_zone_from_rows(
-               bdata, gdata, ldata, rz, zoneText, dggrs_uri, n_sub,
-               stmt, parameterized, n_passes, pass_xmin, ymin, pass_xmax, ymax,
-               first_res_ptr, first_chunk
-            );
-         }
+            if (!handled)
+            {
+               result = import_root_zone_from_rows(
+                  bdata, gdata, ldata, rz, zoneText, dggrs_uri, n_sub,
+                  stmt, parameterized, n_passes, pass_xmin, ymin, pass_xmax, ymax,
+                  first_res_ptr, first_chunk
+               );
+            }
 
-         if (!parameterized && stmt)
-            duckdb_destroy_prepare(&stmt);
+            if (!parameterized && stmt)
+               duckdb_destroy_prepare(&stmt);
+         }
       }
    }
 
